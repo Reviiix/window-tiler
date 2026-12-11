@@ -175,7 +175,7 @@ final class MacApp: AbstractApp {
         }
     }
 
-    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
+    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?, growFrom: Rect? = nil) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
         // Frame animation patch: full layout frames (position and size) go to the per-app FrameAnimator, which decides
         // whether to slide or jump. Everything else first finishes any running slide, then applies as upstream does.
@@ -190,6 +190,7 @@ final class MacApp: AbstractApp {
                     app: axApp.threadGuarded,
                     pid: pid,
                     duration: duration,
+                    growFrom: growFrom,
                 )
                 return
             }
@@ -493,6 +494,8 @@ final class MacApp: AbstractApp {
         // Compared with the windows shown after the last call, not their life status now: the focused window, a new
         // tab included, is registered (alive) before the refresh gets here.
         let shownBefore = shownWindowIds
+        let seenBefore = seenWindowIds
+        seenWindowIds.formUnion(statuses.keys)
         let tiled = shownBefore.compactMap { MacWindow.allWindowsMap[$0] }.filter { $0.parent is TilingContainer }
         var arrived: [MacWindow] = []
         for (windowId, lifeStatus) in statuses {
@@ -505,6 +508,9 @@ final class MacApp: AbstractApp {
             isTabTrackingStarted = true
             return
         }
+        // A window never seen before (not a tab that was in the back) grows into its tile on its first layout.
+        windowsToGrowIn.formIntersection(statuses.keys)
+        for window in arrived where !seenBefore.contains(window.windowId) { windowsToGrowIn.insert(window.windowId) }
         var wentToBack = tiled.filter { statuses[$0.windowId] == .invisible && demotedTabs[$0.windowId] == nil }
         recentlyArrivedWindows = recentlyArrivedWindows.filter {
             now - $0.value < 1.5 && MacWindow.allWindowsMap[$0.key]?.lifeStatus == .alive
@@ -540,10 +546,16 @@ final class MacApp: AbstractApp {
 
     @MainActor private var recentlyArrivedWindows: [OpaqueWindowId: CFAbsoluteTime] = [:]
     @MainActor private var shownWindowIds: Set<OpaqueWindowId> = []
+    @MainActor private var seenWindowIds: Set<OpaqueWindowId> = []
+    @MainActor private var windowsToGrowIn: Set<OpaqueWindowId> = [] // frame animation patch: see applyWindowStatuses
+
+    /// Frame animation patch: whether this is a new window's first layout frame, so it grows into its tile.
+    @MainActor func takeGrowIn(_ windowId: OpaqueWindowId) -> Bool { windowsToGrowIn.remove(windowId) != nil }
     @MainActor private var isTabTrackingStarted = false
 
     @MainActor private func takeTile(of replaced: MacWindow, for window: MacWindow, _ now: CFAbsoluteTime) {
         guard replaced.parent is TilingContainer, window.parent != nil else { return }
+        windowsToGrowIn.remove(window.windowId) // a tab coming to the front is already the size of its group
         _ = window.unbindFromParent()
         let slot = replaced.unbindFromParent()
         window.bind(to: slot.parent, adaptiveWeight: slot.adaptiveWeight, index: slot.index)
@@ -725,6 +737,7 @@ private func disableAnimations<T>(app: AXUIElement, _ job: RunLoopJob, _ body: (
 // ease-out curve, stepped by a timer on the app's own AX thread (so different apps animate in parallel).
 // Duration: `defaults write bobko.aerospace FrameAnimationDurationMs -int 200` (0 turns animation off). Default 200.
 //
+// A window that has just opened grows into its tile instead, from the screen edge it's on (see growInStart).
 // It jumps instead of sliding when: the window was just hidden in a corner or starts mostly off screen, the left mouse
 // button is down (the user is dragging or resizing), the target is the one the window was last slid to (windows that
 // snap their own size, like Terminal's text grid, would otherwise re-slide on every layout pass), or the app is too
@@ -787,9 +800,20 @@ final class FrameAnimator {
     private static let frameInterval: CFTimeInterval = 1.0 / 120
     private static let slowStepLimit: CFTimeInterval = 0.05
 
-    func animate(_ window: AXUIElement, id: UInt32, to target: Rect, app: AXUIElement, pid: pid_t, duration: CFTimeInterval) {
+    func animate(_ window: AXUIElement, id: UInt32, to target: Rect, app: AXUIElement, pid: pid_t, duration: CFTimeInterval, growFrom: Rect? = nil) {
         self.app = app
         self.pid = pid
+        // A new window grows into its tile from `growFrom` (apps with a minimum size start at that size instead).
+        if let start = growFrom, !isLeftMouseButtonPressed {
+            if animations.removeValue(forKey: id) != nil { AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id) }
+            parked.remove(id)
+            lastTargets[id] = target
+            jump(window, start)
+            animations[id] = Animation(window: window, from: start, to: target, start: CFAbsoluteTimeGetCurrent(), duration: duration, current: start)
+            AnimatingWindowRegistry.shared.markAnimating(pid: pid, id: id)
+            startTimerIfNeeded()
+            return
+        }
         // AeroSpace re-applies the layout often; the same target keeps the running slide going.
         if let running = animations[id], running.to.isClose(to: target) { return }
         let wasParked = parked.remove(id) != nil
@@ -980,5 +1004,34 @@ extension Rect {
         try? await Task.sleep(for: .milliseconds(1100))
         demotedTabsRefreshTask = nil
         scheduleCancellableCompleteRefreshSession(.ax("nativeTabDemoted"))
+    }
+}
+
+extension Rect {
+    /// Frame animation patch: where a new window starts growing into this tile from. The space for it opens up as
+    /// a neighbour shrinks away from a screen edge, so it starts as a thin strip along that edge and its free side
+    /// follows the neighbour's moving one, leaving no gap. Tiles in a column grow from the screen's top or bottom,
+    /// full-height tiles from its left or right; a window alone on the screen grows from the middle.
+    func growInStart(on screen: Rect) -> Rect {
+        let tolerance: CGFloat = 4
+        let touchesLeft = abs(minX - screen.minX) < tolerance
+        let touchesRight = abs(maxX - screen.maxX) < tolerance
+        let touchesTop = abs(minY - screen.minY) < tolerance
+        let touchesBottom = abs(maxY - screen.maxY) < tolerance
+        let stripHeight = height * 0.1
+        let stripWidth = width * 0.1
+        if !(touchesTop && touchesBottom) && (touchesTop || touchesBottom) {
+            return Rect(topLeftX: minX, topLeftY: touchesBottom ? maxY - stripHeight : minY, width: width, height: stripHeight)
+        }
+        if !(touchesLeft && touchesRight) && (touchesLeft || touchesRight) {
+            return Rect(topLeftX: touchesRight ? maxX - stripWidth : minX, topLeftY: minY, width: stripWidth, height: height)
+        }
+        let scale: CGFloat = 0.3
+        return Rect(
+            topLeftX: minX + width * (1 - scale) / 2,
+            topLeftY: minY + height * (1 - scale) / 2,
+            width: width * scale,
+            height: height * scale,
+        )
     }
 }

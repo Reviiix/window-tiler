@@ -46,7 +46,14 @@ extension TreeNode {
                     } else {
                         lastAppliedLayoutPhysicalRect = physicalRect
                         window.isFullscreen = false
-                        window.setAxFrame(point, CGSize(width: width, height: height))
+                        // Frame animation patch: a new window's first layout frame grows it into its tile.
+                        if let window = window as? MacWindow, window.macApp.takeGrowIn(window.windowId) {
+                            let screen = context.workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
+                            window.macApp.setAxFrame(window.windowId, point, CGSize(width: width, height: height),
+                                                     growFrom: physicalRect.growInStart(on: screen))
+                        } else {
+                            window.setAxFrame(point, CGSize(width: width, height: height))
+                        }
                     }
                 }
             case .tilingContainer(let container):
