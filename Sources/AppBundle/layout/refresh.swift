@@ -142,8 +142,16 @@ private func refresh() async throws {
 
 func refreshObs(_: AXObserver, _: AXUIElement, notif: CFString, _: UnsafeMutableRawPointer?) {
     let notif = notif as String
+    let pid = axTaskLocalAppThreadToken?.pid
     Task.startUnstructured { @MainActor in
         if !TrayMenuModel.shared.isEnabled { return }
+        // Frame animation patch: a closed window re-tiles straight away instead of after a complete refresh.
+        // runLightSession lays out and then schedules the complete refresh itself.
+        if notif == kAXUIElementDestroyedNotification as String, let pid, let app = MacApp.allAppsMap[pid],
+           let token: RunSessionGuard = .isServerEnabled
+        {
+            if (try? await runLightSession(.ax(notif), token) { try await app.garbageCollectDeadWindowsNow() }) != nil { return }
+        }
         scheduleCancellableCompleteRefreshSession(.ax(notif))
     }
 }

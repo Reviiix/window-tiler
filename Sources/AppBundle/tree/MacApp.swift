@@ -425,6 +425,28 @@ final class MacApp: AbstractApp {
         return .succ(aliveOrInvisibleMap)
     }
 
+    /// Frame animation patch: called when one of this app's windows is destroyed. Drops this app's dead windows straight
+    /// away, without waiting for a complete refresh, which has to hear back from every running app first (a busy app,
+    /// like a Unity editor mid-import, can take a second or more to answer).
+    @MainActor func garbageCollectDeadWindowsNow() async throws {
+        guard let thread else { return }
+        let deadIds: [UInt32] = try await thread.runInLoop(.cancellable) { [windows] job in
+            var dead: [UInt32] = []
+            for (id, window) in windows.threadGuarded {
+                try job.checkCancellation()
+                if case .fail = window.ax.containingNativeWindowId() { dead.append(id) }
+            }
+            for id in dead { windows.threadGuarded.removeValue(forKey: id) }
+            return dead
+        }
+        for id in deadIds {
+            guard let windowId = opaqueWindowId(of: id), let window = MacWindow.allWindowsMap[windowId] else { continue }
+            setFrameJobs.removeValue(forKey: windowId)?.cancel()
+            window.lifeStatus = .dead
+            window.garbageCollect(skipClosedWindowsCache: false)
+        }
+    }
+
     private var bgTabsScheduledForPrune: Set<UInt32> = []
     private var lifeStatusesOfLastRefresh: [UInt32: WindowLifeStatus] = [:]
     private var fingerprintsOfLastRefresh: [UInt32: AxNativeTabGroupFingerprint] = [:]
