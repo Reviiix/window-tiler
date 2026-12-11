@@ -8,6 +8,9 @@ func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutabl
     let notif = notif as String
     let nativeWindowId = ax.containingNativeWindowId().valueOrNil
     let pid = axTaskLocalAppThreadToken.orDie().pid
+    // Frame animation patch: ignore the moves/resizes a slide causes. Otherwise each step schedules a full refresh, and
+    // with the mouse button down it would be mistaken for the user dragging or resizing the window.
+    if let nativeWindowId, AnimatingWindowRegistry.shared.isAnimating(pid: pid, id: nativeWindowId) { return }
     Task.startUnstructured { @MainActor in
         guard let token: RunSessionGuard = .isServerEnabled else { return }
         guard let nativeWindowId,
@@ -29,10 +32,18 @@ func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutabl
 
 @MainActor
 func resetManipulatedWithMouseIfPossible() async throws {
-    if currentlyManipulatedWithMouseWindowId != nil {
+    let wasDropped = dropTilingWindowOnOtherMonitorIfNeeded() // frame animation patch
+    if currentlyManipulatedWithMouseWindowId != nil || wasDropped {
         currentlyManipulatedWithMouseWindowId = nil
         for workspace in Workspace.all {
             workspace.resetResizeWeightBeforeResizeRecursive()
+        }
+        // Frame animation patch: re-tile both monitors straight away; a complete refresh may first wait for a slow app.
+        // runLightSession schedules the complete refresh itself.
+        if wasDropped, let token: RunSessionGuard = .isServerEnabled,
+           (try? await runLightSession(.resetManipulatedWithMouse, token) {}) != nil
+        {
+            return
         }
         scheduleCancellableCompleteRefreshSession(.resetManipulatedWithMouse, optimisticallyPreLayoutWorkspaces: true)
     }

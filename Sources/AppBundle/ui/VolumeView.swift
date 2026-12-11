@@ -34,7 +34,9 @@ public final class VolumePanel: NSPanelHud {
 }
 
 struct VolumeView: View {
-    @State var volume: Float? = nil
+    // A plain property instead of @State: @State is a SwiftUI macro whose compiler plugin only ships with Xcode, and
+    // the value is never changed inside the view anyway (a new view is created for every update).
+    let volume: Float?
 
     @Environment(\.colorScheme) var colorScheme: ColorScheme
     private var barColor: Color {
