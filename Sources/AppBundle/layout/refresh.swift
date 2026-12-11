@@ -169,6 +169,7 @@ private func layoutWorkspaces() async throws {
         }
         return
     }
+    applyAutolayoutShapes() // frame animation patch
     let monitors = globalUnsortedMonitorInfos
     var monitorToOptimalHideCorner: [Point: OptimalHideCorner] = [:]
     for monitor in monitors {
