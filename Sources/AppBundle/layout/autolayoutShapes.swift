@@ -5,19 +5,18 @@ import Common
 // Not part of upstream AeroSpace. Keeps every visible screen in one of Leon's shapes, built straight from the tree just
 // before each layout pass, so a change re-tiles (and slides) once:
 //   1 window: full screen   2: side by side   3: one big on the left, two stacked on the right
-//   4: one in each corner   5-8: the corners split side by side in turn (bottom right, bottom left, top right, top left)
-// A ninth window opened on a full screen moves to the visible screen with the fewest windows (if one has room).
+//   4: one in each corner
+// A fifth window arriving on a screen moves to the visible screen with the fewest windows, if one has fewer than 4;
+// when every screen is full it floats instead.
 // Only runs when the window set of a screen changes. A newly arrived window (opened, dropped from another monitor, or
-// moved here) gets the slot that moves the others least: 2 -> right, 3 -> bottom right, 4 -> bottom left, then the
-// corner splits above. When windows only go away, the layout AeroSpace collapses to is kept, except two windows left
+// moved here) gets the slot that moves the others least: 2 -> right, 3 -> bottom right, 4 -> bottom left.
+// When windows only go away, the layout AeroSpace collapses to is kept, except two windows left
 // stacked are put side by side. Manual changes with the same windows are left alone.
 // On for as long as ~/.config/aerospace/bin/autolayout exists (Leon's program for "Empty" labels and monitor changes).
 
 let isAutolayoutInstalled = FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.config/aerospace/bin/autolayout")
 
-private let maxWindowsPerScreen = 8
-/// Which corner the 5th, 6th, 7th and 8th windows split: indexes into [top left, bottom left, top right, bottom right].
-private let cornerSplitOrder = [3, 1, 2, 0]
+private let maxWindowsPerScreen = 4
 
 @MainActor private var tiledWindowsByWorkspace: [String: Set<OpaqueWindowId>] = [:]
 
@@ -57,7 +56,8 @@ func applyAutolayoutShapes() {
     for workspace in Workspace.all { workspace.normalizeContainers() }
 }
 
-/// A window that just arrived on a screen already holding 8 moves to the visible screen with the fewest windows.
+/// A window that just arrived on a full screen moves to the visible screen with the fewest windows, or floats if every
+/// screen is full.
 @MainActor
 private func moveOverflowingNewWindows() {
     let screens = Workspace.all.filter { $0.isVisible && tiledWindowsByWorkspace[$0.name] != nil }
@@ -66,21 +66,24 @@ private func moveOverflowingNewWindows() {
         guard windows.count > maxWindowsPerScreen, let previous = tiledWindowsByWorkspace[workspace.name] else { continue }
         let newcomers = windows.filter { !previous.contains($0.windowId) }
         for window in newcomers.suffix(windows.count - maxWindowsPerScreen) {
-            guard let target = screens
+            let target = screens
                 .filter({ $0 != workspace })
                 .map({ ($0, $0.rootTilingContainer.allLeafWindowsRecursive.count) })
                 .filter({ $0.1 < maxWindowsPerScreen })
                 .min(by: { $0.1 < $1.1 })?.0
-            else { return }
             let wasFocused = window == globalFocus.windowOrNil
-            window.bind(to: target.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+            if let target {
+                window.bind(to: target.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+            } else {
+                _ = window.bindAsFloatingWindow(to: workspace)
+            }
             if wasFocused { _ = window.focusWindow() }
         }
     }
 }
 
-/// The windows in slot order: [top left, bottom left, top right, bottom right, then the corner splits in order] when the
-/// screen is in a corners shape, otherwise depth-first tree order (which is slot order for 1-3 windows).
+/// The windows in slot order: [top left, bottom left, top right, bottom right] when the screen is in the corners shape,
+/// otherwise depth-first tree order (which is slot order for 1-3 windows).
 /// `ignored` windows (ones that just arrived, which AeroSpace binds next to the focused window) are left out, so they
 /// don't hide the shape the others are in.
 @MainActor
@@ -92,12 +95,8 @@ private func slotOrder(_ root: TilingContainer, ignoring ignored: Set<OpaqueWind
     guard root.orientation == .h, rootChildren.count == 2, columns.count == 2,
           columns.allSatisfy({ $0.orientation == .v && $0.children.filter(isKept).count == 2 })
     else { return treeOrder }
-    let corners: [[Window]] = columns.flatMap { $0.children.filter(isKept) }.map { node in
-        if let window = node as? Window { return [window] }
-        return (node as? TilingContainer)?.children.compactMap { $0 as? Window }.filter(isKept) ?? []
-    }
-    guard corners.allSatisfy({ (1...2).contains($0.count) }), corners.joined().count == treeOrder.count else { return treeOrder }
-    return corners.map { $0[0] } + cornerSplitOrder.compactMap { corners[$0].count == 2 ? corners[$0][1] : nil }
+    let corners = columns.flatMap { $0.children.filter(isKept) }.compactMap { $0 as? Window }
+    return corners.count == treeOrder.count ? corners : treeOrder
 }
 
 /// Builds the shape for `windows` in slot order, the way `flatten-workspace-tree`, `layout --root h_tiles` and
@@ -111,19 +110,10 @@ private func arrange(_ root: TilingContainer, _ windows: [Window]) {
         case 3:
             let column = TilingContainer(parent: root, adaptiveWeight: 1, .v, .tiles, index: INDEX_BIND_LAST)
             for window in windows[1...] { window.bind(to: column, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST) }
-        case 4...maxWindowsPerScreen:
-            var corners = windows.prefix(4).map { [$0] } // top left, bottom left, top right, bottom right
-            for (index, window) in windows.dropFirst(4).enumerated() { corners[cornerSplitOrder[index]].append(window) }
-            for windowsInColumn in [corners[0...1], corners[2...3]] {
+        case 4:
+            for windowsInColumn in [windows[0...1], windows[2...3]] { // [top left, bottom left], [top right, bottom right]
                 let column = TilingContainer(parent: root, adaptiveWeight: 1, .v, .tiles, index: INDEX_BIND_LAST)
-                for corner in windowsInColumn {
-                    if corner.count == 1 {
-                        corner[0].bind(to: column, adaptiveWeight: 1, index: INDEX_BIND_LAST)
-                    } else {
-                        let row = TilingContainer(parent: column, adaptiveWeight: 1, .h, .tiles, index: INDEX_BIND_LAST)
-                        for window in corner { window.bind(to: row, adaptiveWeight: 1, index: INDEX_BIND_LAST) }
-                    }
-                }
+                for window in windowsInColumn { window.bind(to: column, adaptiveWeight: 1, index: INDEX_BIND_LAST) }
             }
         default:
             break
