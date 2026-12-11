@@ -8,6 +8,9 @@ func movedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutableR
     let nativeWindowId = ax.containingNativeWindowId().valueOrNil
     let notif = notif as String
     let pid = axTaskLocalAppThreadToken.orDie().pid
+    // Frame animation patch: ignore the moves/resizes a slide causes. Otherwise each step schedules a full refresh, and
+    // with the mouse button down it would be mistaken for the user dragging or resizing the window.
+    if let nativeWindowId, AnimatingWindowRegistry.shared.isAnimating(pid: pid, id: nativeWindowId) { return }
     Task.startUnstructured { @MainActor in
         guard let token: RunSessionGuard = .isServerEnabled else { return }
         guard let nativeWindowId,

@@ -13,7 +13,6 @@ final class MacApp: AbstractApp {
     private let appAxSubscriptions: ThreadGuardedValue<[AxSubscription]> // keep subscriptions in memory
     private let windows: ThreadGuardedValue<[UInt32: AxWindow]> = .init([:])
     private let frameAnimator: ThreadGuardedValue<FrameAnimator> = .init(FrameAnimator()) // frame animation patch
-    private var parkedWindowIds: Set<OpaqueWindowId> = [] // frame animation patch: windows hidden in a corner
     private var windowsCount = 0
     var lastFocusedNativeWindowOpaqueId: OpaqueWindowId? = nil
     private var thread: Thread?
@@ -119,7 +118,8 @@ final class MacApp: AbstractApp {
         if serverArgs.isReadOnly { return }
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
         guard let nativeWindowId = nativeWindowId(of: windowId) else { return }
-        _ = withWindowAsync(windowId, .cancellable) { [windows] window, job in
+        _ = withWindowAsync(windowId, .cancellable) { [windows, frameAnimator] window, job in
+            frameAnimator.threadGuarded.stop(nativeWindowId) // frame animation patch
             guard let closeButton = window.getIndividual(Ax.closeButtonAttr).valueOrNil else { return }
             if AXUIElementPerformAction(closeButton.cast, kAXPressAction as CFString) == .success {
                 windows.threadGuarded.removeValue(forKey: nativeWindowId)
@@ -176,32 +176,29 @@ final class MacApp: AbstractApp {
 
     func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        // Frame animation patch: only full layout frames (position and size) slide. Hiding a window in a corner
-        // (position only) and the first frame after it jump, so windows never slide in from the corner.
-        let wasParked = parkedWindowIds.contains(windowId)
-        if size == nil && topLeft != nil {
-            parkedWindowIds.insert(windowId)
-        } else if size != nil && topLeft != nil {
-            parkedWindowIds.remove(windowId)
-        }
+        // Frame animation patch: full layout frames (position and size) go to the per-app FrameAnimator, which decides
+        // whether to slide or jump. Everything else first finishes any running slide, then applies as upstream does.
         let duration = frameAnimationDuration
-        let shouldAnimate = duration > 0 && topLeft != nil && size != nil && !wasParked
         guard let nativeWindowId = nativeWindowId(of: windowId) else { return }
-        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp, frameAnimator] window, job in
-            if shouldAnimate, let topLeft, let size {
+        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp, frameAnimator, pid] window, job in
+            if duration > 0, let topLeft, let size {
                 frameAnimator.threadGuarded.animate(
                     window,
                     id: nativeWindowId,
                     to: Rect(topLeftX: topLeft.x, topLeftY: topLeft.y, width: size.width, height: size.height),
                     app: axApp.threadGuarded,
+                    pid: pid,
                     duration: duration,
                 )
                 return
             }
-            frameAnimator.threadGuarded.stop(nativeWindowId)
+            frameAnimator.threadGuarded.finish(nativeWindowId)
             try disableAnimations(app: axApp.threadGuarded, job) {
                 try setFrame(window, topLeft, size, job)
             }
+            // Position only = hidden in a corner. Recorded only once the move has really happened, so the first full
+            // frame after it jumps instead of sliding in from the corner.
+            if size == nil && topLeft != nil { frameAnimator.threadGuarded.markParked(nativeWindowId) }
         }
     }
 
@@ -265,14 +262,18 @@ final class MacApp: AbstractApp {
 
     func setNativeFullscreen(_ windowId: OpaqueWindowId, _ value: Bool) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { window, job in
+        let nativeId = nativeWindowId(of: windowId)
+        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [frameAnimator] window, job in
+            if let nativeId { frameAnimator.threadGuarded.stop(nativeId) } // frame animation patch
             window.set(Ax.isFullscreenAttr, value)
         }
     }
 
     func setNativeMinimized(_ windowId: OpaqueWindowId, _ value: Bool) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { window, job in
+        let nativeId = nativeWindowId(of: windowId)
+        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [frameAnimator] window, job in
+            if let nativeId { frameAnimator.threadGuarded.stop(nativeId) } // frame animation patch
             window.set(Ax.minimizedAttr, value)
         }
     }
@@ -591,10 +592,46 @@ private func disableAnimations<T>(app: AXUIElement, _ job: RunLoopJob, _ body: (
 // Not part of upstream AeroSpace. Instead of jumping, a window slides from its current frame to the new one with an
 // ease-out curve, stepped by a timer on the app's own AX thread (so different apps animate in parallel).
 // Duration: `defaults write bobko.aerospace FrameAnimationDurationMs -int 200` (0 turns animation off). Default 200.
+//
+// It jumps instead of sliding when: the window was just hidden in a corner or starts mostly off screen, the left mouse
+// button is down (the user is dragging or resizing), the target is the one the window was last slid to (windows that
+// snap their own size, like Terminal's text grid, would otherwise re-slide on every layout pass), or the app is too
+// slow to keep up. AeroSpace ignores the move/resize notifications a slide causes (AnimatingWindowRegistry), so the
+// steps aren't mistaken for mouse drags and don't each trigger a full refresh.
 
 var frameAnimationDuration: CFTimeInterval {
     let milliseconds = UserDefaults.standard.object(forKey: "FrameAnimationDurationMs") as? Int ?? 200
     return CFTimeInterval(max(0, min(milliseconds, 2000))) / 1000
+}
+
+/// Windows that are sliding (or just finished), so movedObs/resizedObs can ignore the notifications the slide causes.
+/// Written on app AX threads, read there too; guarded by a lock.
+final class AnimatingWindowRegistry: @unchecked Sendable {
+    static let shared = AnimatingWindowRegistry()
+    private let lock = NSLock()
+    private var ignoreUntil: [UInt64: CFAbsoluteTime] = [:]
+    // Notifications are delivered asynchronously, so keep ignoring them briefly after the last step.
+    private static let gracePeriod: CFTimeInterval = 0.25
+
+    private static func key(_ pid: pid_t, _ id: UInt32) -> UInt64 { UInt64(UInt32(bitPattern: pid)) << 32 | UInt64(id) }
+
+    func markAnimating(pid: pid_t, id: UInt32) {
+        lock.withLock { ignoreUntil[Self.key(pid, id)] = .infinity }
+    }
+
+    func markFinished(pid: pid_t, id: UInt32) {
+        lock.withLock { ignoreUntil[Self.key(pid, id)] = CFAbsoluteTimeGetCurrent() + Self.gracePeriod }
+    }
+
+    func isAnimating(pid: pid_t, id: UInt32) -> Bool {
+        lock.withLock {
+            let key = Self.key(pid, id)
+            guard let until = ignoreUntil[key] else { return false }
+            if CFAbsoluteTimeGetCurrent() < until { return true }
+            ignoreUntil[key] = nil
+            return false
+        }
+    }
 }
 
 /// Lives on one app's AX thread; every method must be called on that thread (it's wrapped in ThreadGuardedValue).
@@ -609,42 +646,73 @@ final class FrameAnimator {
     }
 
     private var animations: [UInt32: Animation] = [:]
+    private var lastTargets: [UInt32: Rect] = [:]
+    private var parked: Set<UInt32> = []
     private var timer: CFRunLoopTimer? = nil
     private var app: AXUIElement? = nil
+    private var pid: pid_t = 0
+    private var didTurnOffEnhancedUserInterface = false
     private static let frameInterval: CFTimeInterval = 1.0 / 120
+    private static let slowStepLimit: CFTimeInterval = 0.05
 
-    func animate(_ window: AXUIElement, id: UInt32, to target: Rect, app: AXUIElement, duration: CFTimeInterval) {
+    func animate(_ window: AXUIElement, id: UInt32, to target: Rect, app: AXUIElement, pid: pid_t, duration: CFTimeInterval) {
         self.app = app
-        // AeroSpace re-applies the layout whenever a window reports a resize, including the resizes this animation
-        // causes. Same target means keep going, otherwise every step would restart the slide.
+        self.pid = pid
+        // AeroSpace re-applies the layout often; the same target keeps the running slide going.
         if let running = animations[id], running.to.isClose(to: target) { return }
-        guard let from = animations[id]?.current ?? getAxRect(window: window), !from.isClose(to: target) else {
-            stop(id)
-            applyFinalFrame(window, target)
-            return
-        }
-        // A window far off screen (e.g. parked by another tool) jumps rather than flies in.
-        if abs(from.topLeftX - target.topLeftX) > 6000 || abs(from.topLeftY - target.topLeftY) > 6000 {
-            stop(id)
-            applyFinalFrame(window, target)
+        let wasParked = parked.remove(id) != nil
+        let repeatsLastTarget = animations[id] == nil && lastTargets[id]?.isClose(to: target) == true
+        lastTargets[id] = target
+        guard let from = animations[id]?.current ?? getAxRect(window: window),
+              !from.isClose(to: target), !wasParked, !repeatsLastTarget, !isLeftMouseButtonPressed, from.isMostlyOnScreen
+        else {
+            if animations.removeValue(forKey: id) != nil { AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id) }
+            jump(window, target)
+            stopTimerIfIdle()
             return
         }
         animations[id] = Animation(window: window, from: from, to: target, start: CFAbsoluteTimeGetCurrent(), duration: duration, current: from)
+        AnimatingWindowRegistry.shared.markAnimating(pid: pid, id: id)
         startTimerIfNeeded()
     }
 
+    func markParked(_ id: UInt32) {
+        parked.insert(id)
+        lastTargets[id] = nil
+    }
+
+    /// Ends a running slide where it is (the window is going fullscreen, minimised or closed).
     func stop(_ id: UInt32) {
-        animations[id] = nil
+        if animations.removeValue(forKey: id) != nil { AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id) }
+        stopTimerIfIdle()
+    }
+
+    /// Ends a running slide at its target (another frame change is about to be applied on top of it).
+    func finish(_ id: UInt32) {
+        if let animation = animations.removeValue(forKey: id) {
+            jump(animation.window, animation.to)
+            AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
+        }
         stopTimerIfIdle()
     }
 
     func stopAll() {
+        for id in animations.keys { AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id) }
         animations = [:]
         stopTimerIfIdle()
     }
 
+    private func finishAll() {
+        for id in Array(animations.keys) { finish(id) }
+    }
+
     private func startTimerIfNeeded() {
         if timer != nil { return }
+        // Turned off once for the whole slide rather than on every step (upstream does it per frame change).
+        if let app, app.getIndividual(Ax.enhancedUserInterfaceAttr).valueOrNil == true {
+            app.set(Ax.enhancedUserInterfaceAttr, false)
+            didTurnOffEnhancedUserInterface = true
+        }
         let timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent(), Self.frameInterval, 0, 0) { [weak self] _ in
             self?.step()
         }
@@ -656,41 +724,51 @@ final class FrameAnimator {
         guard animations.isEmpty, let timer else { return }
         CFRunLoopTimerInvalidate(timer)
         self.timer = nil
+        if didTurnOffEnhancedUserInterface, let app {
+            app.set(Ax.enhancedUserInterfaceAttr, true)
+            didTurnOffEnhancedUserInterface = false
+        }
     }
 
     private func step() {
-        let now = CFAbsoluteTimeGetCurrent()
-        withEnhancedUserInterfaceOff {
-            for (id, animation) in animations {
-                let progress = min(1, (now - animation.start) / animation.duration)
-                if progress >= 1 {
-                    animations[id] = nil
-                    _ = try? setFrame(animation.window, animation.to.topLeftCorner, animation.to.size, RunLoopJob(.nonCancellable))
-                    continue
-                }
-                let eased = CGFloat(1 - pow(1 - progress, 3)) // ease-out cubic
-                let frame = animation.from.interpolated(to: animation.to, eased)
-                animation.window.set(Ax.sizeAttr, frame.size)
-                animation.window.set(Ax.topLeftCornerAttr, frame.topLeftCorner)
-                var updated = animation
-                updated.current = frame
-                animations[id] = updated
+        // The user grabbed something: hand over immediately so a drag or resize is never fought or misread.
+        if isLeftMouseButtonPressed { return finishAll() }
+        let stepStart = CFAbsoluteTimeGetCurrent()
+        for (id, animation) in animations {
+            let progress = min(1, (stepStart - animation.start) / animation.duration)
+            if progress >= 1 {
+                animations[id] = nil
+                _ = try? setFrame(animation.window, animation.to.topLeftCorner, animation.to.size, RunLoopJob(.nonCancellable))
+                AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
+                continue
             }
+            let eased = CGFloat(1 - pow(1 - progress, 3)) // ease-out cubic
+            let frame = animation.from.interpolated(to: animation.to, eased)
+            // A failed write means the window is gone (closed, or its app quit).
+            guard animation.window.set(Ax.sizeAttr, frame.size) else {
+                animations[id] = nil
+                AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
+                continue
+            }
+            animation.window.set(Ax.topLeftCornerAttr, frame.topLeftCorner)
+            var updated = animation
+            updated.current = frame
+            animations[id] = updated
         }
+        // Too slow to look smooth (a busy or heavy app): finish now rather than stutter and hold up its AX thread.
+        if CFAbsoluteTimeGetCurrent() - stepStart > Self.slowStepLimit { finishAll() }
         stopTimerIfIdle()
     }
 
-    private func applyFinalFrame(_ window: AXUIElement, _ target: Rect) {
-        withEnhancedUserInterfaceOff {
-            _ = try? setFrame(window, target.topLeftCorner, target.size, RunLoopJob(.nonCancellable))
+    private func jump(_ window: AXUIElement, _ target: Rect) {
+        guard let app else { return }
+        _ = try? disableAnimations(app: app, RunLoopJob(.nonCancellable)) {
+            try setFrame(window, target.topLeftCorner, target.size, RunLoopJob(.nonCancellable))
         }
     }
-
-    private func withEnhancedUserInterfaceOff(_ body: () -> ()) {
-        guard let app else { return body() }
-        _ = try? disableAnimations(app: app, RunLoopJob(.nonCancellable)) { body() }
-    }
 }
+
+private var isLeftMouseButtonPressed: Bool { CGEventSource.buttonState(.combinedSessionState, button: .left) }
 
 private extension Rect {
     func isClose(to other: Rect) -> Bool {
@@ -705,5 +783,23 @@ private extension Rect {
             width: width + (other.width - width) * t,
             height: height + (other.height - height) * t,
         )
+    }
+
+    /// At least half the window is on some display. Windows hidden in a corner (including ones left there by a crash)
+    /// are almost entirely off screen, so they jump instead of flying in. CGDisplayBounds is thread-safe and uses the
+    /// same top-left coordinates as Accessibility.
+    var isMostlyOnScreen: Bool {
+        var count: UInt32 = 0
+        guard unsafe CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return true }
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard unsafe CGGetActiveDisplayList(count, &displays, &count) == .success else { return true }
+        let windowRect = CGRect(x: topLeftX, y: topLeftY, width: width, height: height)
+        let area = windowRect.width * windowRect.height
+        guard area > 0 else { return true }
+        let visible = displays.prefix(Int(count)).reduce(CGFloat(0)) { sum, display in
+            let overlap = CGDisplayBounds(display).intersection(windowRect)
+            return overlap.isNull ? sum : sum + overlap.width * overlap.height
+        }
+        return visible >= area / 2
     }
 }
