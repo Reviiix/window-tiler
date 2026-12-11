@@ -65,6 +65,10 @@ private func moveTilingWindow(_ window: Window) {
             .findWindowRecursively(in: targetWorkspace.rootTilingContainer, virtual: false, fullscreenCoversAll: false)?
             .takeIf { $0 != window }
         if targetWorkspace != window.nodeWorkspace { // Move window to a different monitor
+            // Frame animation patch: with the autolayout program, wait for the mouse to be released
+            // (dropTilingWindowOnOtherMonitorIfNeeded), so the other monitor doesn't re-tile into an extra column while
+            // the window is dragged over it and then re-tile again when the program rebuilds its layout.
+            if isAutolayoutInstalled { windowDraggedToOtherMonitorId = window.windowId; return }
             let parent: TilingContainer
             let index: Int
             if let swapTarget,
@@ -81,6 +85,7 @@ private func moveTilingWindow(_ window: Window) {
             }
             window.bind(to: parent, adaptiveWeight: WEIGHT_AUTO, index: index)
         } else if let swapTarget {
+            windowDraggedToOtherMonitorId = nil // frame animation patch
             swapWindows(mruDominant: window, swapTarget)
         }
     }
@@ -128,5 +133,60 @@ extension Point {
             case .window(let window): window
             case .tilingContainer(let container): _findWindowRecursively(in: container, virtual: virtual)
         }
+    }
+}
+
+// ---------- Frame animation patch: drag a window to another monitor ----------
+// Leon's autolayout program (~/.config/aerospace/autolayout.swift) keeps every screen in one of four shapes:
+// 1 full screen, 2 side by side, 3 one big on the left and two stacked on the right, 4 one in each corner.
+// When a window is dropped on another monitor, put it straight into that shape here, built exactly as the program
+// builds it (flatten, then join columns by depth-first index), so the program's own run afterwards changes nothing.
+
+@MainActor private var windowDraggedToOtherMonitorId: OpaqueWindowId? = nil
+
+let isAutolayoutInstalled = FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.config/aerospace/bin/autolayout")
+
+/// Called on mouse up, before currentlyManipulatedWithMouseWindowId is cleared.
+@MainActor
+func dropTilingWindowOnOtherMonitorIfNeeded() {
+    defer { windowDraggedToOtherMonitorId = nil }
+    guard isAutolayoutInstalled, let windowId = currentlyManipulatedWithMouseWindowId, windowId == windowDraggedToOtherMonitorId,
+          let window = Window.get(byId: windowId), case .tilingContainer = window.windowParentCases
+    else { return }
+    let mouseLocation = mouseLocation
+    let targetWorkspace = mouseLocation.monitorApproximation.visibleWorkspace
+    guard targetWorkspace != window.nodeWorkspace else { return }
+    resetClosedWindowsCache()
+    let swapTarget = mouseLocation
+        .findWindowRecursively(in: targetWorkspace.rootTilingContainer, virtual: false, fullscreenCoversAll: false)
+    if let swapTarget, let (parent, index) = swapTarget.nearestAliveTilingParent(), let targetRect = swapTarget.lastAppliedLayoutPhysicalRect {
+        let isAfter = mouseLocation.getProjection(parent.orientation) >= targetRect.center.getProjection(parent.orientation)
+        window.bind(to: parent, adaptiveWeight: WEIGHT_AUTO, index: isAfter ? index + 1 : index)
+    } else {
+        window.bind(to: targetWorkspace.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+    }
+    arrangeInAutolayoutShape(targetWorkspace)
+    _ = window.focusWindow()
+}
+
+@MainActor
+private func arrangeInAutolayoutShape(_ workspace: Workspace) {
+    let root = workspace.rootTilingContainer
+    let windows = root.allLeafWindowsRecursive
+    guard (2...4).contains(windows.count) else { return }
+    for window in windows { window.bind(to: root, adaptiveWeight: 1, index: INDEX_BIND_LAST) } // flatten-workspace-tree
+    root.layout = .tiles
+    root.changeOrientation(.h)
+    func joinIntoColumn(_ top: Window, _ bottom: Window) { // join-with left, run on `bottom`
+        let binding = top.unbindFromParent()
+        let column = TilingContainer(parent: root, adaptiveWeight: binding.adaptiveWeight, .v, .tiles, index: binding.index)
+        bottom.unbindFromParent()
+        top.bind(to: column, adaptiveWeight: WEIGHT_AUTO, index: 0)
+        bottom.bind(to: column, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+    }
+    switch windows.count {
+        case 3: joinIntoColumn(windows[1], windows[2])
+        case 4: joinIntoColumn(windows[0], windows[1]); joinIntoColumn(windows[2], windows[3])
+        default: break
     }
 }
