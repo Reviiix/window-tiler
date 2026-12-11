@@ -175,7 +175,7 @@ final class MacApp: AbstractApp {
         }
     }
 
-    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?, growsIn: Bool = false) {
+    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?, growFrom: Rect? = nil) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
         // Frame animation patch: full layout frames (position and size) go to the per-app FrameAnimator, which decides
         // whether to slide or jump. Everything else first finishes any running slide, then applies as upstream does.
@@ -190,7 +190,7 @@ final class MacApp: AbstractApp {
                     app: axApp.threadGuarded,
                     pid: pid,
                     duration: duration,
-                    growsIn: growsIn,
+                    growFrom: growFrom,
                 )
                 return
             }
@@ -737,7 +737,7 @@ private func disableAnimations<T>(app: AXUIElement, _ job: RunLoopJob, _ body: (
 // ease-out curve, stepped by a timer on the app's own AX thread (so different apps animate in parallel).
 // Duration: `defaults write bobko.aerospace FrameAnimationDurationMs -int 200` (0 turns animation off). Default 200.
 //
-// A window that has just opened grows into its tile from a small frame at the tile's centre instead.
+// A window that has just opened grows into its tile instead, from the screen edge it's on (see growInStart).
 // It jumps instead of sliding when: the window was just hidden in a corner or starts mostly off screen, the left mouse
 // button is down (the user is dragging or resizing), the target is the one the window was last slid to (windows that
 // snap their own size, like Terminal's text grid, would otherwise re-slide on every layout pass), or the app is too
@@ -799,15 +799,12 @@ final class FrameAnimator {
     private var didTurnOffEnhancedUserInterface = false
     private static let frameInterval: CFTimeInterval = 1.0 / 120
     private static let slowStepLimit: CFTimeInterval = 0.05
-    private static let growInStartScale: CGFloat = 0.3
 
-    func animate(_ window: AXUIElement, id: UInt32, to target: Rect, app: AXUIElement, pid: pid_t, duration: CFTimeInterval, growsIn: Bool = false) {
+    func animate(_ window: AXUIElement, id: UInt32, to target: Rect, app: AXUIElement, pid: pid_t, duration: CFTimeInterval, growFrom: Rect? = nil) {
         self.app = app
         self.pid = pid
-        // A new window grows into its tile from a small frame at the tile's centre (apps with a minimum size start at
-        // that size instead).
-        if growsIn && !isLeftMouseButtonPressed {
-            let start = target.scaledAboutCenter(Self.growInStartScale)
+        // A new window grows into its tile from `growFrom` (apps with a minimum size start at that size instead).
+        if let start = growFrom, !isLeftMouseButtonPressed {
             if animations.removeValue(forKey: id) != nil { AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id) }
             parked.remove(id)
             lastTargets[id] = target
@@ -958,15 +955,6 @@ private extension Rect {
             abs(width - target.width) > 24 || abs(height - target.height) > 24
     }
 
-    func scaledAboutCenter(_ scale: CGFloat) -> Rect {
-        Rect(
-            topLeftX: topLeftX + width * (1 - scale) / 2,
-            topLeftY: topLeftY + height * (1 - scale) / 2,
-            width: width * scale,
-            height: height * scale,
-        )
-    }
-
     func interpolated(to other: Rect, _ t: CGFloat) -> Rect {
         Rect(
             topLeftX: topLeftX + (other.topLeftX - topLeftX) * t,
@@ -1016,5 +1004,34 @@ extension Rect {
         try? await Task.sleep(for: .milliseconds(1100))
         demotedTabsRefreshTask = nil
         scheduleCancellableCompleteRefreshSession(.ax("nativeTabDemoted"))
+    }
+}
+
+extension Rect {
+    /// Frame animation patch: where a new window starts growing into this tile from. The space for it opens up as
+    /// a neighbour shrinks away from a screen edge, so it starts as a thin strip along that edge and its free side
+    /// follows the neighbour's moving one, leaving no gap. Tiles in a column grow from the screen's top or bottom,
+    /// full-height tiles from its left or right; a window alone on the screen grows from the middle.
+    func growInStart(on screen: Rect) -> Rect {
+        let tolerance: CGFloat = 4
+        let touchesLeft = abs(minX - screen.minX) < tolerance
+        let touchesRight = abs(maxX - screen.maxX) < tolerance
+        let touchesTop = abs(minY - screen.minY) < tolerance
+        let touchesBottom = abs(maxY - screen.maxY) < tolerance
+        let stripHeight = height * 0.1
+        let stripWidth = width * 0.1
+        if !(touchesTop && touchesBottom) && (touchesTop || touchesBottom) {
+            return Rect(topLeftX: minX, topLeftY: touchesBottom ? maxY - stripHeight : minY, width: width, height: stripHeight)
+        }
+        if !(touchesLeft && touchesRight) && (touchesLeft || touchesRight) {
+            return Rect(topLeftX: touchesRight ? maxX - stripWidth : minX, topLeftY: minY, width: stripWidth, height: height)
+        }
+        let scale: CGFloat = 0.3
+        return Rect(
+            topLeftX: minX + width * (1 - scale) / 2,
+            topLeftY: minY + height * (1 - scale) / 2,
+            width: width * scale,
+            height: height * scale,
+        )
     }
 }
