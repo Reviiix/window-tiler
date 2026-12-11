@@ -790,6 +790,8 @@ final class FrameAnimator {
         let start: CFAbsoluteTime
         let duration: CFTimeInterval
         var current: Rect
+        /// Long trips (to another screen) speed up and slow down gently; short ones ease out.
+        var isLongTrip: Bool = false
     }
 
     private var animations: [UInt32: Animation] = [:]
@@ -801,6 +803,9 @@ final class FrameAnimator {
     private var didTurnOffEnhancedUserInterface = false
     private static let frameInterval: CFTimeInterval = 1.0 / 120
     private static let slowStepLimit: CFTimeInterval = 0.05
+    private static let slowStepsBeforeGivingUp = 3
+    private static let longTripDistance: CGFloat = 600
+    private var slowSteps = 0
 
     func animate(_ window: AXUIElement, id: UInt32, to target: Rect, app: AXUIElement, pid: pid_t, duration: CFTimeInterval, growFrom: Rect? = nil) {
         self.app = app
@@ -830,7 +835,12 @@ final class FrameAnimator {
             stopTimerIfIdle()
             return
         }
-        animations[id] = Animation(window: window, from: from, to: target, start: CFAbsoluteTimeGetCurrent(), duration: duration, current: from)
+        // A long trip (to another screen) takes longer, so it reads as a move rather than a jump: up to twice as long.
+        let distance = hypot(target.center.x - from.center.x, target.center.y - from.center.y)
+        let isLongTrip = distance > Self.longTripDistance
+        let tripDuration = isLongTrip ? duration * (1 + min(1, (distance - Self.longTripDistance) / 1600)) : duration
+        animations[id] = Animation(window: window, from: from, to: target, start: CFAbsoluteTimeGetCurrent(), duration: tripDuration,
+                                   current: from, isLongTrip: isLongTrip)
         AnimatingWindowRegistry.shared.markAnimating(pid: pid, id: id)
         startTimerIfNeeded()
     }
@@ -902,21 +912,32 @@ final class FrameAnimator {
                 checkLater(animation.window, id: id, animation.to)
                 continue
             }
-            let eased = CGFloat(1 - pow(1 - progress, 3)) // ease-out cubic
+            let eased = animation.isLongTrip
+                ? CGFloat(progress < 0.5 ? 4 * pow(progress, 3) : 1 - pow(-2 * progress + 2, 3) / 2) // ease-in-out cubic
+                : CGFloat(1 - pow(1 - progress, 3)) // ease-out cubic
             let frame = animation.from.interpolated(to: animation.to, eased)
+            // Resizing is what's slow for most apps (they redraw), so the size is only written when it changes.
+            let isResizing = abs(frame.width - animation.current.width) >= 0.5 || abs(frame.height - animation.current.height) >= 0.5
             // A failed write means the window is gone (closed, or its app quit).
-            guard animation.window.set(Ax.sizeAttr, frame.size) else {
+            guard isResizing ? animation.window.set(Ax.sizeAttr, frame.size) : animation.window.set(Ax.topLeftCornerAttr, frame.topLeftCorner) else {
                 animations[id] = nil
                 AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
                 continue
             }
-            animation.window.set(Ax.topLeftCornerAttr, frame.topLeftCorner)
+            if isResizing { animation.window.set(Ax.topLeftCornerAttr, frame.topLeftCorner) }
             var updated = animation
             updated.current = frame
             animations[id] = updated
         }
-        // Too slow to look smooth (a busy or heavy app): finish now rather than stutter and hold up its AX thread.
-        if CFAbsoluteTimeGetCurrent() - stepStart > Self.slowStepLimit { finishAll() }
+        // Too slow to look smooth (a busy or heavy app): finish now rather than stutter and hold up its AX thread. A
+        // single slow step is let go: a window crossing to a screen with another scale redraws once on the way.
+        if CFAbsoluteTimeGetCurrent() - stepStart > Self.slowStepLimit {
+            slowSteps += 1
+            if slowSteps >= Self.slowStepsBeforeGivingUp { finishAll() }
+        } else {
+            slowSteps = 0
+        }
+        if animations.isEmpty { slowSteps = 0 }
         stopTimerIfIdle()
     }
 
