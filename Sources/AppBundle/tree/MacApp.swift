@@ -1034,7 +1034,11 @@ final class FrameAnimator {
                 if windowServerRect(id) != nil { self.checkLater(window, id: id, target, delays: Array(delays.dropFirst())) }
                 return
             }
-            guard actual.isClearlyOff(from: target) else { return }
+            guard actual.isClearlyOff(from: target) else {
+                // Fine for now, but some apps misplace the frame late: the later checks still run (a read is cheap).
+                self.checkLater(window, id: id, target, delays: Array(delays.dropFirst()))
+                return
+            }
             // An app that had a size cut down (Terminal, after crossing screens) ignores being asked for the size it
             // thinks it already has; asking for a different one first gets it to listen. Terminal rounds sizes to its
             // character grid, so the difference has to be a few characters. Only a window that's too small was cut
