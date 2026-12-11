@@ -739,7 +739,7 @@ private func disableAnimations<T>(app: AXUIElement, _ job: RunLoopJob, _ body: (
 // ease-out curve, stepped by a timer on the app's own AX thread (so different apps animate in parallel).
 // Duration: `defaults write bobko.aerospace FrameAnimationDurationMs -int 200` (0 turns animation off). Default 200.
 //
-// A window that has just opened grows into its tile instead, from the screen edge it's on (see growInStart).
+// A window that has just opened grows into its tile instead, from the tile's top or left edge (see growInStart).
 // It jumps instead of sliding when: the window was just hidden in a corner or starts mostly off screen, the left mouse
 // button is down (the user is dragging or resizing), the target is the one the window was last slid to (windows that
 // snap their own size, like Terminal's text grid, would otherwise re-slide on every layout pass), or the app is too
@@ -792,6 +792,10 @@ final class FrameAnimator {
         var current: Rect
         /// Long trips (to another screen) speed up and slow down gently; short ones ease out.
         var isLongTrip: Bool = false
+        var writtenSize: CGSize? = nil
+        var writtenTopLeft: CGPoint? = nil
+
+        var resizes: Bool { abs(to.width - from.width) >= 0.5 || abs(to.height - from.height) >= 0.5 }
     }
 
     private var animations: [UInt32: Animation] = [:]
@@ -919,16 +923,32 @@ final class FrameAnimator {
                 ? CGFloat(progress < 0.5 ? 4 * pow(progress, 3) : 1 - pow(-2 * progress + 2, 3) / 2) // ease-in-out cubic
                 : CGFloat(1 - pow(1 - progress, 3)) // ease-out cubic
             let frame = animation.from.interpolated(to: animation.to, eased)
-            // Resizing is what's slow for most apps (they redraw), so the size is only written when it changes.
-            let isResizing = abs(frame.width - animation.current.width) >= 0.5 || abs(frame.height - animation.current.height) >= 0.5
+            var updated = animation
+            // A size and a position can't be written together, and they don't show up together either: a position
+            // shows at once, a size a frame or so later (the app has to redraw), and an app won't take a size that
+            // doesn't fit on its screen from where the window is now. A slide that only moves or only resizes is
+            // exact. One that does both writes the position first: a growing window then has room for its size, and
+            // a shrinking one overhangs its far edge for a moment (off the screen edge, or into the gap) instead of
+            // leaving a hole there.
+            let topLeft = CGPoint(x: frame.topLeftX.rounded(), y: frame.topLeftY.rounded())
             // A failed write means the window is gone (closed, or its app quit).
-            guard isResizing ? animation.window.set(Ax.sizeAttr, frame.size) : animation.window.set(Ax.topLeftCornerAttr, frame.topLeftCorner) else {
+            var isAlive = true
+            if animation.writtenTopLeft.map({ abs($0.x - topLeft.x) >= 0.5 || abs($0.y - topLeft.y) >= 0.5 }) ?? true {
+                isAlive = animation.window.set(Ax.topLeftCornerAttr, Point(x: topLeft.x, y: topLeft.y))
+                updated.writtenTopLeft = topLeft
+            }
+            // Resizing is what's slow for most apps (they redraw), so the size is only written when it changes.
+            if isAlive, animation.resizes,
+               animation.writtenSize.map({ abs($0.width - frame.width) >= 0.5 || abs($0.height - frame.height) >= 0.5 }) ?? true
+            {
+                isAlive = animation.window.set(Ax.sizeAttr, frame.size)
+                updated.writtenSize = frame.size
+            }
+            guard isAlive else {
                 animations[id] = nil
                 AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
                 continue
             }
-            if isResizing { animation.window.set(Ax.topLeftCornerAttr, frame.topLeftCorner) }
-            var updated = animation
             updated.current = frame
             animations[id] = updated
         }
@@ -1040,11 +1060,23 @@ extension Rect {
 }
 
 extension Rect {
-    /// Frame animation patch: where a new window starts growing into this tile from. The space for it opens up as
-    /// a neighbour shrinks away from a screen edge, so it starts as a thin strip along that edge and its free side
-    /// follows the neighbour's moving one, leaving no gap. Tiles in a column grow from the screen's top or bottom,
-    /// full-height tiles from its left or right; a window alone on the screen grows from the middle.
+    /// Frame animation patch: where a new window starts growing into this tile from: a thin strip at the tile's top or
+    /// left edge, the side its neighbour is shrinking away towards. It keeps its top left corner and only grows, which
+    /// is the one kind of change every app shows exactly as asked (see FrameAnimator.step). Tiles in a column grow
+    /// downwards, full-height tiles to the right; a window alone on the screen grows out from its top left corner.
     func growInStart(on screen: Rect) -> Rect {
+        let tolerance: CGFloat = 4
+        let isFullWidth = abs(minX - screen.minX) < tolerance && abs(maxX - screen.maxX) < tolerance
+        let isFullHeight = abs(minY - screen.minY) < tolerance && abs(maxY - screen.maxY) < tolerance
+        if !isFullHeight { return Rect(topLeftX: minX, topLeftY: minY, width: width, height: height * 0.1) }
+        if !isFullWidth { return Rect(topLeftX: minX, topLeftY: minY, width: width * 0.1, height: height) }
+        return Rect(topLeftX: minX, topLeftY: minY, width: width * 0.3, height: height * 0.3)
+    }
+
+    /// Frame animation patch: where the stand-in for a closed window shrinks to: a thin strip along the screen edge
+    /// its tile is on, away from the neighbour growing into the space (the stand-in is AeroSpace's own window, so it
+    /// can move and resize in one go). A window alone on the screen shrinks to its middle.
+    func closingStandInEnd(on screen: Rect) -> Rect {
         let tolerance: CGFloat = 4
         let touchesLeft = abs(minX - screen.minX) < tolerance
         let touchesRight = abs(maxX - screen.maxX) < tolerance

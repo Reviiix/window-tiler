@@ -23,7 +23,7 @@ func showClosingStandIn(for window: MacWindow) {
           let mainScreenHeight = NSScreen.screens.first?.frame.height
     else { return }
     let screen = workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
-    let end = tile.growInStart(on: screen)
+    let end = tile.closingStandInEnd(on: screen)
 
     func nsFrame(_ rect: Rect) -> NSRect {
         NSRect(x: rect.topLeftX, y: mainScreenHeight - rect.topLeftY - rect.height, width: rect.width, height: rect.height)
