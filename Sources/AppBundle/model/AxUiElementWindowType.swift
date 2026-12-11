@@ -21,6 +21,7 @@ extension AxUiElementMock {
     func isDialogHeuristic(
         _ id: KnownBundleId?,
         _ windowLevel: MacOsWindowLevel?,
+        isAppHidden: Bool = false, // frame animation patch
     ) -> ResOrTimeout<Bool> {
         // Note: a lot of windows don't have title on startup. So please don't rely on the title
 
@@ -42,8 +43,16 @@ extension AxUiElementMock {
         // Minimized windows or windows of a hidden app have subrole "AXDialog"
         guard case .succ(let subrole) = getIndividual(Ax.subroleAttr).asResOrTimeout else { return .timeout }
         if subrole != kAXStandardWindowSubrole &&
-            id != .qutebrowser // qutebrowser regular window has AXDialog subrole when decorations are disabled
+            id != .qutebrowser && // qutebrowser regular window has AXDialog subrole when decorations are disabled
+            // Frame animation patch: every window of a hidden app reports AXDialog. An app launched in the background
+            // (a login item, or from a script) would otherwise have its ordinary windows floated for good. Real
+            // dialogs of a hidden app are still caught by the fullscreen button check below.
+            !(isAppHidden && subrole == kAXDialogSubrole)
         {
+            return .succ(true)
+        }
+        // Frame animation patch: a modal window (a progress bar or a sheet-like panel that blocks its app) floats.
+        if isAutolayoutInstalled, getIndividual(Ax.modalAttr).valueOrNil == true {
             return .succ(true)
         }
         // Firefox: Picture in Picture window doesn't have minimize button.
@@ -232,10 +241,11 @@ extension AxUiElementMock {
         _ id: KnownBundleId?,
         _ activationPolicy: NSApplication.ActivationPolicy,
         _ windowLevel: MacOsWindowLevel?,
+        isAppHidden: Bool = false, // frame animation patch
     ) -> ResOrTimeout<AxUiElementWindowType> {
         isWindowHeuristic(axApp: axApp, id, activationPolicy, windowLevel).flatMap { isWindow in
             isWindow
-                ? isDialogHeuristic(id, windowLevel).map { $0 ? .dialog : .window }
+                ? isDialogHeuristic(id, windowLevel, isAppHidden: isAppHidden).map { $0 ? .dialog : .window }
                 : .succ(.popup)
         }
     }
