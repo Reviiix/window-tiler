@@ -907,10 +907,10 @@ final class FrameAnimator {
             let progress = min(1, (stepStart - animation.start) / animation.duration)
             if progress >= 1 {
                 animations[id] = nil
-                // After a trip to another screen, arrive first: a size written while the window still straddles two
-                // screens gets cut down by macOS to fit one of them.
-                if animation.isLongTrip { animation.window.set(Ax.topLeftCornerAttr, animation.to.topLeftCorner) }
                 _ = try? setFrame(animation.window, animation.to.topLeftCorner, animation.to.size, RunLoopJob(.nonCancellable))
+                // Apps keep a window inside the screen it's on (Terminal): a size that only fits at the destination is
+                // cut down until the window gets there. Ask for it again once it's there.
+                if animation.isLongTrip { animation.window.set(Ax.sizeAttr, animation.to.size) }
                 AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
                 checkLater(animation.window, id: id, animation.to, delays: [0.08, 0.3, 1.0])
                 continue
@@ -968,6 +968,8 @@ final class FrameAnimator {
         guard let app else { return }
         _ = try? disableAnimations(app: app, RunLoopJob(.nonCancellable)) {
             try setFrame(window, target.topLeftCorner, target.size, RunLoopJob(.nonCancellable))
+            // The size again once the window is in place, in case its old screen cut it down (see step()).
+            window.set(Ax.sizeAttr, target.size)
         }
     }
 }
