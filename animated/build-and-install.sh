@@ -26,12 +26,20 @@ SWIFTPM_MACOS_MIN_DEPLOYMENT_TARGET=13 swift build -c release --product AeroSpac
     -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __aero_build -Xlinker "$BUILD_INFO"
 rm -f "$BUILD_INFO"
 
-# 3. Assemble: the official bundle (icon, resources, Info.plist) with the patched executable, ad-hoc signed.
+# 3. Assemble: the official bundle (icon, resources, Info.plist) with the patched executable. Signed with the local
+# "AeroSpace Local Signing" certificate when the login keychain has it: macOS then keeps the Accessibility permission
+# across rebuilds. Ad-hoc signing (the fallback) ties the permission to one build, so every rebuild needs a re-grant.
 rm -rf "$BUILT"; mkdir -p "$(dirname "$BUILT")"
 ditto "$OFFICIAL" "$BUILT"
 cp .build/release/AeroSpaceApp "$BUILT/Contents/MacOS/AeroSpace"
 /usr/libexec/PlistBuddy -c 'Add :AeroSpaceAnimatedBuild string '"$(git rev-parse --short HEAD)" "$BUILT/Contents/Info.plist"
-codesign --force --deep --sign - "$BUILT"
+SIGNING_IDENTITY="AeroSpace Local Signing"
+if security find-certificate -c "$SIGNING_IDENTITY" >/dev/null 2>&1; then
+    codesign --force --deep --sign "$SIGNING_IDENTITY" "$BUILT"
+else
+    echo "No \"$SIGNING_IDENTITY\" certificate: ad-hoc signing; re-grant Accessibility after install."
+    codesign --force --deep --sign - "$BUILT"
+fi
 
 # 4. Swap it in and restart AeroSpace.
 pkill -x AeroSpace || true
