@@ -44,10 +44,11 @@ extension AxUiElementMock {
         guard case .succ(let subrole) = getIndividual(Ax.subroleAttr).asResOrTimeout else { return .timeout }
         if subrole != kAXStandardWindowSubrole &&
             id != .qutebrowser && // qutebrowser regular window has AXDialog subrole when decorations are disabled
-            // Frame animation patch: every window of a hidden app reports AXDialog. An app launched in the background
-            // (a login item, or from a script) would otherwise have its ordinary windows floated for good. Real
-            // dialogs of a hidden app are still caught by the fullscreen button check below.
-            !(isAppHidden && subrole == kAXDialogSubrole)
+            // Frame animation patch: every window of a hidden app, and every minimised window, reports AXDialog. An
+            // app launched in the background (a login item, or from a script), or a window that was minimised when
+            // AeroSpace started, would otherwise be floated for good. Real dialogs are still caught by the fullscreen
+            // button check below.
+            !((isAppHidden || getIndividual(Ax.minimizedAttr).valueOrNil == true) && subrole == kAXDialogSubrole)
         {
             return .succ(true)
         }

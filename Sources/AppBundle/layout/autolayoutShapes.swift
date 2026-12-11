@@ -12,6 +12,8 @@ import Common
 // moved here) gets the slot that moves the others least: 2 -> right, 3 -> bottom right, 4 -> bottom left.
 // When windows only go away, the layout AeroSpace collapses to is kept, except two windows left
 // stacked are put side by side. Manual changes with the same windows are left alone.
+// Only shown windows count: a background macOS tab (with experimental-native-tabs) or a window on another macOS Space
+// doesn't take a slot.
 // On for as long as ~/.config/aerospace/bin/autolayout exists (Leon's program for "Empty" labels and monitor changes).
 
 let isAutolayoutInstalled = FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.config/aerospace/bin/autolayout")
@@ -23,10 +25,13 @@ private let maxWindowsPerScreen = 4
 @MainActor
 func applyAutolayoutShapes() {
     guard isAutolayoutInstalled else { return }
+    // Brings the containers' life status up to date, so only windows that are shown count (with
+    // experimental-native-tabs, a macOS tab group is one window: its background tabs are invisible).
+    for workspace in Workspace.all { workspace.normalizeContainers() }
     moveOverflowingNewWindows()
     for workspace in Workspace.all where workspace.isVisible {
         let root = workspace.rootTilingContainer
-        let windows = root.allLeafWindowsRecursive
+        let windows = root.allInhabitedLeafWindowsRecursive
         let ids = Set(windows.map(\.windowId))
         // First sight of a screen (AeroSpace just started, or a workspace was renamed): build the shape in tree order.
         // A screen that's already in shape doesn't move.
@@ -56,19 +61,28 @@ func applyAutolayoutShapes() {
     for workspace in Workspace.all { workspace.normalizeContainers() }
 }
 
+/// A macOS tab that came to the front took the tile of `old` (MacApp.applyWindowStatuses): the screen's window set
+/// hasn't really changed, so nothing moves.
+@MainActor
+func autolayoutWindowReplaced(_ old: OpaqueWindowId, by new: OpaqueWindowId) {
+    for (name, ids) in tiledWindowsByWorkspace where ids.contains(old) {
+        tiledWindowsByWorkspace[name] = ids.subtracting([old]).union([new])
+    }
+}
+
 /// A window that just arrived on a full screen moves to the visible screen with the fewest windows, or floats if every
 /// screen is full.
 @MainActor
 private func moveOverflowingNewWindows() {
     let screens = Workspace.all.filter { $0.isVisible && tiledWindowsByWorkspace[$0.name] != nil }
     for workspace in screens {
-        let windows = workspace.rootTilingContainer.allLeafWindowsRecursive
+        let windows = workspace.rootTilingContainer.allInhabitedLeafWindowsRecursive
         guard windows.count > maxWindowsPerScreen, let previous = tiledWindowsByWorkspace[workspace.name] else { continue }
         let newcomers = windows.filter { !previous.contains($0.windowId) }
         for window in newcomers.suffix(windows.count - maxWindowsPerScreen) {
             let target = screens
                 .filter({ $0 != workspace })
-                .map({ ($0, $0.rootTilingContainer.allLeafWindowsRecursive.count) })
+                .map({ ($0, $0.rootTilingContainer.allInhabitedLeafWindowsRecursive.count) })
                 .filter({ $0.1 < maxWindowsPerScreen })
                 .min(by: { $0.1 < $1.1 })?.0
             let wasFocused = window == globalFocus.windowOrNil
@@ -89,13 +103,13 @@ private func moveOverflowingNewWindows() {
 @MainActor
 private func slotOrder(_ root: TilingContainer, ignoring ignored: Set<OpaqueWindowId> = []) -> [Window] {
     func isKept(_ node: TreeNode) -> Bool { (node as? Window).map { !ignored.contains($0.windowId) } ?? true }
-    let treeOrder = root.allLeafWindowsRecursive.filter(isKept)
-    let rootChildren = root.children.filter(isKept)
+    let treeOrder = root.allInhabitedLeafWindowsRecursive.filter(isKept)
+    let rootChildren = root.inhabitedChildren.filter(isKept)
     let columns = rootChildren.compactMap { $0 as? TilingContainer }
     guard root.orientation == .h, rootChildren.count == 2, columns.count == 2,
-          columns.allSatisfy({ $0.orientation == .v && $0.children.filter(isKept).count == 2 })
+          columns.allSatisfy({ $0.orientation == .v && $0.inhabitedChildren.filter(isKept).count == 2 })
     else { return treeOrder }
-    let corners = columns.flatMap { $0.children.filter(isKept) }.compactMap { $0 as? Window }
+    let corners = columns.flatMap { $0.inhabitedChildren.filter(isKept) }.compactMap { $0 as? Window }
     return corners.count == treeOrder.count ? corners : treeOrder
 }
 
