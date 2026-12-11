@@ -502,6 +502,7 @@ final class MacApp: AbstractApp {
             guard let window = try await MacWindow.getOrRegister(windowId: windowId, macApp: self) else { continue }
             window.lifeStatus = lifeStatus
             if lifeStatus == .alive && !shownBefore.contains(windowId) && window.parent is TilingContainer { arrived.append(window) }
+            if lifeStatus == .alive { windowsWithTileHandedOn.remove(windowId) } // shown again: its own close counts
         }
         defer { shownWindowIds = Set(statuses.filter { $0.value == .alive && demotedTabs[$0.key] == nil }.keys) }
         if experimentalNativeTabs || !isTabTrackingStarted {
@@ -556,6 +557,7 @@ final class MacApp: AbstractApp {
     @MainActor private func takeTile(of replaced: MacWindow, for window: MacWindow, _ now: CFAbsoluteTime) {
         guard replaced.parent is TilingContainer, window.parent != nil else { return }
         windowsToGrowIn.remove(window.windowId) // a tab coming to the front is already the size of its group
+        windowsWithTileHandedOn.insert(replaced.windowId) // if it closed, no closing stand-in
         _ = window.unbindFromParent()
         let slot = replaced.unbindFromParent()
         window.bind(to: slot.parent, adaptiveWeight: slot.adaptiveWeight, index: slot.index)
