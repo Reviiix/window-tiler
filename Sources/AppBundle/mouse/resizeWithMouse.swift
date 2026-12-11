@@ -33,10 +33,17 @@ func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutabl
 @MainActor
 func resetManipulatedWithMouseIfPossible() async throws {
     if currentlyManipulatedWithMouseWindowId != nil {
-        dropTilingWindowOnOtherMonitorIfNeeded() // frame animation patch
+        let wasDropped = dropTilingWindowOnOtherMonitorIfNeeded() // frame animation patch
         currentlyManipulatedWithMouseWindowId = nil
         for workspace in Workspace.all {
             workspace.resetResizeWeightBeforeResizeRecursive()
+        }
+        // Frame animation patch: re-tile both monitors straight away; a complete refresh may first wait for a slow app.
+        // runLightSession schedules the complete refresh itself.
+        if wasDropped, let token: RunSessionGuard = .isServerEnabled,
+           (try? await runLightSession(.resetManipulatedWithMouse, token) {}) != nil
+        {
+            return
         }
         scheduleCancellableCompleteRefreshSession(.resetManipulatedWithMouse, optimisticallyPreLayoutWorkspaces: true)
     }

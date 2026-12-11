@@ -22,9 +22,11 @@ func applyAutolayoutShapes() {
         let root = workspace.rootTilingContainer
         let windows = root.allLeafWindowsRecursive
         let ids = Set(windows.map(\.windowId))
-        // First sight of a screen (AeroSpace just started, or a workspace was renamed): remember it, change nothing.
+        // First sight of a screen (AeroSpace just started, or a workspace was renamed): build the shape in tree order.
+        // A screen that's already in shape doesn't move.
         guard let previous = tiledWindowsByWorkspace[workspace.name] else {
             tiledWindowsByWorkspace[workspace.name] = ids
+            if (2...4).contains(windows.count) { arrange(root, windows) }
             continue
         }
         if previous == ids { continue }

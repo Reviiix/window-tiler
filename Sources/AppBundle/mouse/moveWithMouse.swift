@@ -142,16 +142,17 @@ extension Point {
 
 @MainActor private var windowDraggedToOtherMonitorId: OpaqueWindowId? = nil
 
-/// Called on mouse up, before currentlyManipulatedWithMouseWindowId is cleared.
+/// Called on mouse up, before currentlyManipulatedWithMouseWindowId is cleared. Returns whether the window was moved.
 @MainActor
-func dropTilingWindowOnOtherMonitorIfNeeded() {
+func dropTilingWindowOnOtherMonitorIfNeeded() -> Bool {
     defer { windowDraggedToOtherMonitorId = nil }
     guard isAutolayoutInstalled, let windowId = currentlyManipulatedWithMouseWindowId, windowId == windowDraggedToOtherMonitorId,
           let window = Window.get(byId: windowId), case .tilingContainer = window.windowParentCases
-    else { return }
+    else { return false }
     let targetWorkspace = mouseLocation.monitorApproximation.visibleWorkspace
-    guard targetWorkspace != window.nodeWorkspace else { return }
+    guard targetWorkspace != window.nodeWorkspace else { return false }
     resetClosedWindowsCache()
     window.bind(to: targetWorkspace.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
     _ = window.focusWindow()
+    return true
 }
