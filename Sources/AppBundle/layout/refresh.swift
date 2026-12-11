@@ -152,6 +152,13 @@ func refreshObs(_: AXObserver, _: AXUIElement, notif: CFString, _: UnsafeMutable
         {
             if (try? await runLightSession(.ax(notif), token) { try await app.garbageCollectDeadWindowsNow() }) != nil { return }
         }
+        // Frame animation patch: likewise, a new window tiles once its own app has answered, not every app (a busy
+        // app, like a Unity editor mid-import, held new windows back for seconds).
+        if notif == kAXWindowCreatedNotification as String, let pid, let app = MacApp.allAppsMap[pid],
+           let token: RunSessionGuard = .isServerEnabled
+        {
+            if (try? await runLightSession(.ax(notif), token) { try await app.registerNewWindowsNow() }) != nil { return }
+        }
         scheduleCancellableCompleteRefreshSession(.ax(notif))
     }
 }

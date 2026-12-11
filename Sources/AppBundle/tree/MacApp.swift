@@ -471,6 +471,17 @@ final class MacApp: AbstractApp {
         }
     }
 
+    /// Frame animation patch: called when this app opens a window. Registers this app's new windows straight away (and
+    /// so tiles them), without waiting for a complete refresh, which has to hear back from every running app first.
+    @MainActor func registerNewWindowsNow() async throws {
+        guard case .succ(let windows) = try await refreshAndGetAliveWindowIds(
+            frontmostAppBundleId: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+        ) else { return }
+        for (windowId, lifeStatus) in windows {
+            try await MacWindow.getOrRegister(windowId: windowId, macApp: self)?.lifeStatus = lifeStatus
+        }
+    }
+
     private var bgTabsScheduledForPrune: Set<UInt32> = []
     private var lifeStatusesOfLastRefresh: [UInt32: WindowLifeStatus] = [:]
     private var fingerprintsOfLastRefresh: [UInt32: AxNativeTabGroupFingerprint] = [:]
