@@ -12,6 +12,8 @@ final class MacApp: AbstractApp {
     private let axApp: ThreadGuardedValue<AXUIElement>
     private let appAxSubscriptions: ThreadGuardedValue<[AxSubscription]> // keep subscriptions in memory
     private let windows: ThreadGuardedValue<[UInt32: AxWindow]> = .init([:])
+    private let frameAnimator: ThreadGuardedValue<FrameAnimator> = .init(FrameAnimator()) // frame animation patch
+    private var parkedWindowIds: Set<OpaqueWindowId> = [] // frame animation patch: windows hidden in a corner
     private var windowsCount = 0
     var lastFocusedNativeWindowOpaqueId: OpaqueWindowId? = nil
     private var thread: Thread?
@@ -74,6 +76,7 @@ final class MacApp: AbstractApp {
 
                 let appAxSubscriptionsThreadGuarded = app?.appAxSubscriptions
                 let windowsThreadGuarded = app?.windows
+                let frameAnimatorThreadGuarded = app?.frameAnimator
                 let axAppThreadGuarded = app?.axApp
 
                 Task.startUnstructured { @MainActor in
@@ -85,6 +88,8 @@ final class MacApp: AbstractApp {
                     CFRunLoopRun()
 
                     // Destroy AX objects in reverse order of their creation
+                    frameAnimatorThreadGuarded?.threadGuarded.stopAll()
+                    frameAnimatorThreadGuarded?.destroy()
                     appAxSubscriptionsThreadGuarded?.destroy()
                     windowsThreadGuarded?.destroy()
                     axAppThreadGuarded?.destroy()
@@ -171,7 +176,29 @@ final class MacApp: AbstractApp {
 
     func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
-        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp] window, job in
+        // Frame animation patch: only full layout frames (position and size) slide. Hiding a window in a corner
+        // (position only) and the first frame after it jump, so windows never slide in from the corner.
+        let wasParked = parkedWindowIds.contains(windowId)
+        if size == nil && topLeft != nil {
+            parkedWindowIds.insert(windowId)
+        } else if size != nil && topLeft != nil {
+            parkedWindowIds.remove(windowId)
+        }
+        let duration = frameAnimationDuration
+        let shouldAnimate = duration > 0 && topLeft != nil && size != nil && !wasParked
+        guard let nativeWindowId = nativeWindowId(of: windowId) else { return }
+        setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp, frameAnimator] window, job in
+            if shouldAnimate, let topLeft, let size {
+                frameAnimator.threadGuarded.animate(
+                    window,
+                    id: nativeWindowId,
+                    to: Rect(topLeftX: topLeft.x, topLeftY: topLeft.y, width: size.width, height: size.height),
+                    app: axApp.threadGuarded,
+                    duration: duration,
+                )
+                return
+            }
+            frameAnimator.threadGuarded.stop(nativeWindowId)
             try disableAnimations(app: axApp.threadGuarded, job) {
                 try setFrame(window, topLeft, size, job)
             }
@@ -181,7 +208,9 @@ final class MacApp: AbstractApp {
     func setAxFrameForTermination(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
         let semaphore = DispatchSemaphore(value: 0)
-        let job = withWindowAsync(windowId, .nonCancellable) { [axApp] window, job in
+        let nativeId = nativeWindowId(of: windowId)
+        let job = withWindowAsync(windowId, .nonCancellable) { [axApp, frameAnimator] window, job in
+            if let nativeId { frameAnimator.threadGuarded.stop(nativeId) }
             try? disableAnimations(app: axApp.threadGuarded, job) {
                 try setFrame(window, topLeft, size, job)
             }
@@ -556,4 +585,125 @@ private func disableAnimations<T>(app: AXUIElement, _ job: RunLoopJob, _ body: (
     }
     try job.checkCancellation()
     return try body()
+}
+
+// ---------- Frame animation patch ----------
+// Not part of upstream AeroSpace. Instead of jumping, a window slides from its current frame to the new one with an
+// ease-out curve, stepped by a timer on the app's own AX thread (so different apps animate in parallel).
+// Duration: `defaults write bobko.aerospace FrameAnimationDurationMs -int 200` (0 turns animation off). Default 200.
+
+var frameAnimationDuration: CFTimeInterval {
+    let milliseconds = UserDefaults.standard.object(forKey: "FrameAnimationDurationMs") as? Int ?? 200
+    return CFTimeInterval(max(0, min(milliseconds, 2000))) / 1000
+}
+
+/// Lives on one app's AX thread; every method must be called on that thread (it's wrapped in ThreadGuardedValue).
+final class FrameAnimator {
+    private struct Animation {
+        let window: AXUIElement
+        let from: Rect
+        let to: Rect
+        let start: CFAbsoluteTime
+        let duration: CFTimeInterval
+        var current: Rect
+    }
+
+    private var animations: [UInt32: Animation] = [:]
+    private var timer: CFRunLoopTimer? = nil
+    private var app: AXUIElement? = nil
+    private static let frameInterval: CFTimeInterval = 1.0 / 120
+
+    func animate(_ window: AXUIElement, id: UInt32, to target: Rect, app: AXUIElement, duration: CFTimeInterval) {
+        self.app = app
+        // AeroSpace re-applies the layout whenever a window reports a resize, including the resizes this animation
+        // causes. Same target means keep going, otherwise every step would restart the slide.
+        if let running = animations[id], running.to.isClose(to: target) { return }
+        guard let from = animations[id]?.current ?? getAxRect(window: window), !from.isClose(to: target) else {
+            stop(id)
+            applyFinalFrame(window, target)
+            return
+        }
+        // A window far off screen (e.g. parked by another tool) jumps rather than flies in.
+        if abs(from.topLeftX - target.topLeftX) > 6000 || abs(from.topLeftY - target.topLeftY) > 6000 {
+            stop(id)
+            applyFinalFrame(window, target)
+            return
+        }
+        animations[id] = Animation(window: window, from: from, to: target, start: CFAbsoluteTimeGetCurrent(), duration: duration, current: from)
+        startTimerIfNeeded()
+    }
+
+    func stop(_ id: UInt32) {
+        animations[id] = nil
+        stopTimerIfIdle()
+    }
+
+    func stopAll() {
+        animations = [:]
+        stopTimerIfIdle()
+    }
+
+    private func startTimerIfNeeded() {
+        if timer != nil { return }
+        let timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent(), Self.frameInterval, 0, 0) { [weak self] _ in
+            self?.step()
+        }
+        CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .commonModes)
+        self.timer = timer
+    }
+
+    private func stopTimerIfIdle() {
+        guard animations.isEmpty, let timer else { return }
+        CFRunLoopTimerInvalidate(timer)
+        self.timer = nil
+    }
+
+    private func step() {
+        let now = CFAbsoluteTimeGetCurrent()
+        withEnhancedUserInterfaceOff {
+            for (id, animation) in animations {
+                let progress = min(1, (now - animation.start) / animation.duration)
+                if progress >= 1 {
+                    animations[id] = nil
+                    _ = try? setFrame(animation.window, animation.to.topLeftCorner, animation.to.size, RunLoopJob(.nonCancellable))
+                    continue
+                }
+                let eased = CGFloat(1 - pow(1 - progress, 3)) // ease-out cubic
+                let frame = animation.from.interpolated(to: animation.to, eased)
+                animation.window.set(Ax.sizeAttr, frame.size)
+                animation.window.set(Ax.topLeftCornerAttr, frame.topLeftCorner)
+                var updated = animation
+                updated.current = frame
+                animations[id] = updated
+            }
+        }
+        stopTimerIfIdle()
+    }
+
+    private func applyFinalFrame(_ window: AXUIElement, _ target: Rect) {
+        withEnhancedUserInterfaceOff {
+            _ = try? setFrame(window, target.topLeftCorner, target.size, RunLoopJob(.nonCancellable))
+        }
+    }
+
+    private func withEnhancedUserInterfaceOff(_ body: () -> ()) {
+        guard let app else { return body() }
+        _ = try? disableAnimations(app: app, RunLoopJob(.nonCancellable)) { body() }
+    }
+}
+
+private extension Rect {
+    func isClose(to other: Rect) -> Bool {
+        abs(topLeftX - other.topLeftX) < 1 && abs(topLeftY - other.topLeftY) < 1 &&
+            abs(width - other.width) < 1 && abs(height - other.height) < 1
+    }
+
+    func interpolated(to other: Rect, _ t: CGFloat) -> Rect {
+        Rect(
+            topLeftX: topLeftX + (other.topLeftX - topLeftX) * t,
+            topLeftY: topLeftY + (other.topLeftY - topLeftY) * t,
+            width: width + (other.width - width) * t,
+            height: height + (other.height - height) * t,
+        )
+    }
 }
