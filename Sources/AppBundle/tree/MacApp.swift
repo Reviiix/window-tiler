@@ -175,7 +175,7 @@ final class MacApp: AbstractApp {
         }
     }
 
-    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
+    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?, growsIn: Bool = false) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
         // Frame animation patch: full layout frames (position and size) go to the per-app FrameAnimator, which decides
         // whether to slide or jump. Everything else first finishes any running slide, then applies as upstream does.
@@ -190,6 +190,7 @@ final class MacApp: AbstractApp {
                     app: axApp.threadGuarded,
                     pid: pid,
                     duration: duration,
+                    growsIn: growsIn,
                 )
                 return
             }
@@ -493,6 +494,8 @@ final class MacApp: AbstractApp {
         // Compared with the windows shown after the last call, not their life status now: the focused window, a new
         // tab included, is registered (alive) before the refresh gets here.
         let shownBefore = shownWindowIds
+        let seenBefore = seenWindowIds
+        seenWindowIds.formUnion(statuses.keys)
         let tiled = shownBefore.compactMap { MacWindow.allWindowsMap[$0] }.filter { $0.parent is TilingContainer }
         var arrived: [MacWindow] = []
         for (windowId, lifeStatus) in statuses {
@@ -505,6 +508,9 @@ final class MacApp: AbstractApp {
             isTabTrackingStarted = true
             return
         }
+        // A window never seen before (not a tab that was in the back) grows into its tile on its first layout.
+        windowsToGrowIn.formIntersection(statuses.keys)
+        for window in arrived where !seenBefore.contains(window.windowId) { windowsToGrowIn.insert(window.windowId) }
         var wentToBack = tiled.filter { statuses[$0.windowId] == .invisible && demotedTabs[$0.windowId] == nil }
         recentlyArrivedWindows = recentlyArrivedWindows.filter {
             now - $0.value < 1.5 && MacWindow.allWindowsMap[$0.key]?.lifeStatus == .alive
@@ -540,10 +546,16 @@ final class MacApp: AbstractApp {
 
     @MainActor private var recentlyArrivedWindows: [OpaqueWindowId: CFAbsoluteTime] = [:]
     @MainActor private var shownWindowIds: Set<OpaqueWindowId> = []
+    @MainActor private var seenWindowIds: Set<OpaqueWindowId> = []
+    @MainActor private var windowsToGrowIn: Set<OpaqueWindowId> = [] // frame animation patch: see applyWindowStatuses
+
+    /// Frame animation patch: whether this is a new window's first layout frame, so it grows into its tile.
+    @MainActor func takeGrowIn(_ windowId: OpaqueWindowId) -> Bool { windowsToGrowIn.remove(windowId) != nil }
     @MainActor private var isTabTrackingStarted = false
 
     @MainActor private func takeTile(of replaced: MacWindow, for window: MacWindow, _ now: CFAbsoluteTime) {
         guard replaced.parent is TilingContainer, window.parent != nil else { return }
+        windowsToGrowIn.remove(window.windowId) // a tab coming to the front is already the size of its group
         _ = window.unbindFromParent()
         let slot = replaced.unbindFromParent()
         window.bind(to: slot.parent, adaptiveWeight: slot.adaptiveWeight, index: slot.index)
@@ -725,6 +737,7 @@ private func disableAnimations<T>(app: AXUIElement, _ job: RunLoopJob, _ body: (
 // ease-out curve, stepped by a timer on the app's own AX thread (so different apps animate in parallel).
 // Duration: `defaults write bobko.aerospace FrameAnimationDurationMs -int 200` (0 turns animation off). Default 200.
 //
+// A window that has just opened grows into its tile from a small frame at the tile's centre instead.
 // It jumps instead of sliding when: the window was just hidden in a corner or starts mostly off screen, the left mouse
 // button is down (the user is dragging or resizing), the target is the one the window was last slid to (windows that
 // snap their own size, like Terminal's text grid, would otherwise re-slide on every layout pass), or the app is too
@@ -786,10 +799,24 @@ final class FrameAnimator {
     private var didTurnOffEnhancedUserInterface = false
     private static let frameInterval: CFTimeInterval = 1.0 / 120
     private static let slowStepLimit: CFTimeInterval = 0.05
+    private static let growInStartScale: CGFloat = 0.3
 
-    func animate(_ window: AXUIElement, id: UInt32, to target: Rect, app: AXUIElement, pid: pid_t, duration: CFTimeInterval) {
+    func animate(_ window: AXUIElement, id: UInt32, to target: Rect, app: AXUIElement, pid: pid_t, duration: CFTimeInterval, growsIn: Bool = false) {
         self.app = app
         self.pid = pid
+        // A new window grows into its tile from a small frame at the tile's centre (apps with a minimum size start at
+        // that size instead).
+        if growsIn && !isLeftMouseButtonPressed {
+            let start = target.scaledAboutCenter(Self.growInStartScale)
+            if animations.removeValue(forKey: id) != nil { AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id) }
+            parked.remove(id)
+            lastTargets[id] = target
+            jump(window, start)
+            animations[id] = Animation(window: window, from: start, to: target, start: CFAbsoluteTimeGetCurrent(), duration: duration, current: start)
+            AnimatingWindowRegistry.shared.markAnimating(pid: pid, id: id)
+            startTimerIfNeeded()
+            return
+        }
         // AeroSpace re-applies the layout often; the same target keeps the running slide going.
         if let running = animations[id], running.to.isClose(to: target) { return }
         let wasParked = parked.remove(id) != nil
@@ -929,6 +956,15 @@ private extension Rect {
     func isClearlyOff(from target: Rect) -> Bool {
         abs(topLeftX - target.topLeftX) > 8 || abs(topLeftY - target.topLeftY) > 8 ||
             abs(width - target.width) > 24 || abs(height - target.height) > 24
+    }
+
+    func scaledAboutCenter(_ scale: CGFloat) -> Rect {
+        Rect(
+            topLeftX: topLeftX + width * (1 - scale) / 2,
+            topLeftY: topLeftY + height * (1 - scale) / 2,
+            width: width * scale,
+            height: height * scale,
+        )
     }
 
     func interpolated(to other: Rect, _ t: CGFloat) -> Rect {
