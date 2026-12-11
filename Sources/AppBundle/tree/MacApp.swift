@@ -725,6 +725,7 @@ final class FrameAnimator {
         else {
             if animations.removeValue(forKey: id) != nil { AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id) }
             jump(window, target)
+            if !repeatsLastTarget { checkLater(window, id: id, target) }
             stopTimerIfIdle()
             return
         }
@@ -797,6 +798,7 @@ final class FrameAnimator {
                 animations[id] = nil
                 _ = try? setFrame(animation.window, animation.to.topLeftCorner, animation.to.size, RunLoopJob(.nonCancellable))
                 AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
+                checkLater(animation.window, id: id, animation.to)
                 continue
             }
             let eased = CGFloat(1 - pow(1 - progress, 3)) // ease-out cubic
@@ -817,6 +819,22 @@ final class FrameAnimator {
         stopTimerIfIdle()
     }
 
+    /// Some apps apply a frame late or drop it (Brave, just after a window leaves full screen or a tab is torn off),
+    /// and the resize they do instead arrives while AeroSpace is still ignoring the slide's notifications. Look again
+    /// shortly after and re-apply the frame if the window is clearly somewhere else. Small differences are left alone:
+    /// apps like Terminal snap their size to a text grid.
+    private func checkLater(_ window: AXUIElement, id: UInt32, _ target: Rect, delays: [CFTimeInterval] = [0.3, 1.0]) {
+        guard let delay = delays.first else { return }
+        let timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + delay, 0, 0, 0) { [weak self] _ in
+            guard let self, self.animations[id] == nil, self.lastTargets[id]?.isClose(to: target) == true, !isLeftMouseButtonPressed,
+                  let actual = getAxRect(window: window), actual.isClearlyOff(from: target)
+            else { return }
+            self.jump(window, target)
+            self.checkLater(window, id: id, target, delays: Array(delays.dropFirst()))
+        }
+        CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .commonModes)
+    }
+
     private func jump(_ window: AXUIElement, _ target: Rect) {
         guard let app else { return }
         _ = try? disableAnimations(app: app, RunLoopJob(.nonCancellable)) {
@@ -831,6 +849,11 @@ private extension Rect {
     func isClose(to other: Rect) -> Bool {
         abs(topLeftX - other.topLeftX) < 1 && abs(topLeftY - other.topLeftY) < 1 &&
             abs(width - other.width) < 1 && abs(height - other.height) < 1
+    }
+
+    func isClearlyOff(from target: Rect) -> Bool {
+        abs(topLeftX - target.topLeftX) > 8 || abs(topLeftY - target.topLeftY) > 8 ||
+            abs(width - target.width) > 24 || abs(height - target.height) > 24
     }
 
     func interpolated(to other: Rect, _ t: CGFloat) -> Rect {

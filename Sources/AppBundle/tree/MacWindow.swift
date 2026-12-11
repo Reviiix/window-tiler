@@ -30,7 +30,7 @@ final class MacWindow: Window {
             macApp,
             isStartup
                 ? (rect?.center.monitorApproximation ?? mainMonitorInfo).visibleWorkspace
-                : globalFocus.workspace,
+                : workspaceOfWindowDroppedByMouse ?? globalFocus.workspace,
             window: nil,
             .cancellable,
         )
@@ -323,4 +323,14 @@ extension WindowDetectedCallback {
                 return await command.run(.defaultEnv.withWindowId(window.windowId), .emptyStdin).exitCode.rawValue == 0
         }
     }
+}
+
+/// Frame animation patch: a window that appears just after the mouse is released goes to the monitor it was released
+/// over. New windows aren't picked up while the button is down (so a tab being dragged out of a browser isn't tiled
+/// mid-drag); without this, a tab torn off and dropped on another monitor was tiled next to its parent window, because
+/// focus is still there when the window is picked up.
+@MainActor private var workspaceOfWindowDroppedByMouse: Workspace? {
+    guard let drop = lastLeftMouseUp, CFAbsoluteTimeGetCurrent() - drop.time < 2 else { return nil }
+    let monitor = drop.location.monitorApproximation
+    return monitor.visibleWorkspace == globalFocus.workspace ? nil : monitor.visibleWorkspace
 }
