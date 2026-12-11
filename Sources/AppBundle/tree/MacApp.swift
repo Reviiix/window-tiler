@@ -401,14 +401,19 @@ final class MacApp: AbstractApp {
 
                 // Frame animation patch: some apps (Fork, for example) hide a window when it's closed instead of
                 // destroying it, so its AX element never dies and AeroSpace keeps an empty tile for it forever. Treat a
-                // window as closed when its app no longer lists it, it isn't on screen, and it isn't minimised or in
-                // native fullscreen (windows AeroSpace hides in a corner are still listed and on screen).
+                // window as closed when its app no longer lists it, it isn't on screen although it's on the Space being
+                // shown (so not a window left behind while an app is in macOS full screen on its own Space), and it
+                // isn't minimised or in native fullscreen (windows AeroSpace hides in a corner are still listed and on
+                // screen).
                 if didListAxWindows && !experimentalNativeTabs && !nsApp.isHidden {
                     let unlisted = aliveOrInvisible.keys.filter { !aliveWindowIds.contains($0) }
                     if !unlisted.isEmpty {
                         let onScreen = Set(((CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]) ?? [])
                             .compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value })
+                        let activeSpace = CGSGetActiveSpace(CGSMainConnectionID())
                         for id in unlisted where !onScreen.contains(id) {
+                            let spaces = (CGSCopySpacesForWindows(CGSMainConnectionID(), 7, [id] as CFArray)?.takeRetainedValue() as? [Int]) ?? []
+                            if !spaces.contains(activeSpace) { continue }
                             guard let ax = aliveOrInvisible[id]?.ax else { continue }
                             if ax.getIndividual(Ax.minimizedAttr).valueOrNil == true { continue }
                             if ax.getIndividual(Ax.isFullscreenAttr).valueOrNil == true { continue }
@@ -844,3 +849,8 @@ private extension Rect {
         return visible >= area / 2
     }
 }
+
+// Frame animation patch: private window server calls for the ghost window check in refreshAndGetAliveWindowIds.
+@_silgen_name("CGSMainConnectionID") private func CGSMainConnectionID() -> Int32
+@_silgen_name("CGSGetActiveSpace") private func CGSGetActiveSpace(_ cid: Int32) -> Int
+@_silgen_name("CGSCopySpacesForWindows") private func CGSCopySpacesForWindows(_ cid: Int32, _ mask: Int32, _ wids: CFArray) -> Unmanaged<CFArray>?
