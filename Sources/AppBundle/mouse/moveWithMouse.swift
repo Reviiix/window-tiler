@@ -58,6 +58,7 @@ private func moveTilingWindow(_ window: Window) {
     noAwait {
         guard isLeftMouseButtonDown else { return } // The mouse was released while runLightSession was awaiting. The drag is already finished
         currentlyManipulatedWithMouseWindowId = window.windowId
+        windowMovedWithMouseId = window.windowId // frame animation patch
         window.lastAppliedLayoutPhysicalRect = nil
         let mouseLocation = mouseLocation
         let targetWorkspace = mouseLocation.monitorApproximation.visibleWorkspace
@@ -141,27 +142,36 @@ extension Point {
 // so that monitor doesn't re-tile while the window passes over it. applyAutolayoutShapes then gives it its slot.
 
 @MainActor private var windowDraggedToOtherMonitorId: OpaqueWindowId? = nil
+@MainActor private var windowMovedWithMouseId: OpaqueWindowId? = nil
 
 /// Called on mouse up, before currentlyManipulatedWithMouseWindowId is cleared. Returns whether a window was moved.
-/// The dragged window is the one AeroSpace saw being dragged, or else the focused one: an app that reports its moves
-/// late (Claude, Unity) may not have reported any before a quick drag ends. Either way it only moves if, right now, its
-/// frame is centred on the monitor under the mouse. The window server knows that at once, so a quick drag isn't pulled
-/// back to where it came from.
+/// Moves the dragged window to the monitor under the mouse. The window counts as dragged if AeroSpace saw it being moved
+/// with the mouse, or else (an app that reports its moves late, like Claude or Unity, or a quick drag) if it's the
+/// focused window and the window server has it at its tile's size but shifted from it. The mouse decides the monitor,
+/// not the window's frame, which lags behind the mouse on a quick drag.
 @MainActor
 func dropTilingWindowOnOtherMonitorIfNeeded() -> Bool {
-    defer { windowDraggedToOtherMonitorId = nil }
+    defer {
+        windowDraggedToOtherMonitorId = nil
+        windowMovedWithMouseId = nil
+    }
     guard isAutolayoutInstalled,
           let window = currentlyManipulatedWithMouseWindowId.flatMap({ Window.get(byId: $0) }) ?? globalFocus.windowOrNil,
           case .tilingContainer = window.windowParentCases,
           let sourceWorkspace = window.nodeWorkspace
     else { return false }
     let targetWorkspace = mouseLocation.monitorApproximation.visibleWorkspace
-    guard targetWorkspace != sourceWorkspace,
-          let nativeId = (window as? MacWindow)?.macApp.nativeWindowId(of: window.windowId),
-          let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, nativeId) as? [[String: Any]])?.first,
-          let bounds = (info[kCGWindowBounds as String] as? [String: Any]).flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) }),
-          Point(x: bounds.midX, y: bounds.midY).monitorApproximation.visibleWorkspace == targetWorkspace
-    else { return false }
+    guard targetWorkspace != sourceWorkspace else { return false }
+    if window.windowId != windowMovedWithMouseId {
+        guard currentlyManipulatedWithMouseWindowId == nil, // a resize, not a move
+              let tile = window.lastAppliedLayoutPhysicalRect,
+              let nativeId = (window as? MacWindow)?.macApp.nativeWindowId(of: window.windowId),
+              let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, nativeId) as? [[String: Any]])?.first,
+              let frame = (info[kCGWindowBounds as String] as? [String: Any]).flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) }),
+              abs(frame.width - tile.width) < 20, abs(frame.height - tile.height) < 20, // apps like Terminal snap their size a little
+              abs(frame.minX - tile.topLeftX) + abs(frame.minY - tile.topLeftY) > 20
+        else { return false }
+    }
     resetClosedWindowsCache()
     window.bind(to: targetWorkspace.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
     _ = window.focusWindow()
