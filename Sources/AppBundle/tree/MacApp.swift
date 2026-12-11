@@ -792,6 +792,9 @@ final class FrameAnimator {
         var current: Rect
         /// Long trips (to another screen) speed up and slow down gently; short ones ease out.
         var isLongTrip: Bool = false
+        /// Speeds up gently as well as slowing down gently (a long trip that starts from rest).
+        var easesIn: Bool = false
+        var display: CGDirectDisplayID = 0
         var writtenSize: CGSize? = nil
         var writtenTopLeft: CGPoint? = nil
 
@@ -804,11 +807,14 @@ final class FrameAnimator {
     /// Where a window was last seen when it wasn't where its tile says, and how often that's been corrected.
     private var refusals: [UInt32: (shown: Rect, time: CFAbsoluteTime, tries: Int)] = [:]
     private var timer: CFRunLoopTimer? = nil
+    private var ticker: DisplayTicker? = nil
+    private var lastTick: CFAbsoluteTime = 0
     private var app: AXUIElement? = nil
     private var pid: pid_t = 0
     private var didTurnOffEnhancedUserInterface = false
     private static let frameInterval: CFTimeInterval = 1.0 / 120
     private static let slowStepLimit: CFTimeInterval = 0.05
+    private static let tickerSilence: CFTimeInterval = 0.04
     private static let slowStepsBeforeGivingUp = 3
     private static let longTripDistance: CGFloat = 600
     private var slowSteps = 0
@@ -822,7 +828,8 @@ final class FrameAnimator {
             parked.remove(id)
             lastTargets[id] = target
             jump(window, start)
-            animations[id] = Animation(window: window, from: start, to: target, start: CFAbsoluteTimeGetCurrent(), duration: duration, current: start)
+            animations[id] = Animation(window: window, from: start, to: target, start: CFAbsoluteTimeGetCurrent(), duration: duration,
+                                       current: start, display: target.center.display ?? CGMainDisplayID())
             AnimatingWindowRegistry.shared.markAnimating(pid: pid, id: id)
             startTimerIfNeeded()
             return
@@ -865,11 +872,18 @@ final class FrameAnimator {
             return
         }
         // A long trip (to another screen) takes longer, so it reads as a move rather than a jump: up to twice as long.
+        // Windows re-tiled on one screen all keep the same timing, however far each goes, so shared edges stay together.
         let distance = hypot(target.center.x - from.center.x, target.center.y - from.center.y)
-        let isLongTrip = distance > Self.longTripDistance
+        let fromDisplay = from.center.display, toDisplay = target.center.display
+        let isLongTrip = distance > Self.longTripDistance && fromDisplay != toDisplay
         let tripDuration = isLongTrip ? duration * (1 + min(1, (distance - Self.longTripDistance) / 1600)) : duration
+        // A slide that's sent somewhere else on the way is already moving: it carries on at speed rather than
+        // stopping to speed up again.
+        let isAlreadyMoving = animations[id] != nil
+        // Stepped in time with the faster of the screens it's on.
+        let display = [fromDisplay, toDisplay].compactMap { $0 }.max { $0.refreshRate < $1.refreshRate } ?? CGMainDisplayID()
         animations[id] = Animation(window: window, from: from, to: target, start: CFAbsoluteTimeGetCurrent(), duration: tripDuration,
-                                   current: from, isLongTrip: isLongTrip)
+                                   current: from, isLongTrip: isLongTrip, easesIn: isLongTrip && !isAlreadyMoving, display: display)
         AnimatingWindowRegistry.shared.markAnimating(pid: pid, id: id)
         startTimerIfNeeded()
     }
@@ -906,14 +920,28 @@ final class FrameAnimator {
     }
 
     private func startTimerIfNeeded() {
+        // One step for each frame the screen draws: a step the screen never shows is a wasted redraw for the app (two
+        // of them per frame on a 60 Hz screen at the old fixed 120 Hz), and steps out of time with the screen show as
+        // uneven movement. Each step starts just after a frame, so its writes have the whole frame to land together.
+        let display = animations.values.map(\.display).max { $0.refreshRate < $1.refreshRate } ?? CGMainDisplayID()
+        if ticker == nil {
+            ticker = DisplayTicker(runLoop: CFRunLoopGetCurrent()) { [weak self] in
+                guard let self, self.timer != nil else { return }
+                self.lastTick = CFAbsoluteTimeGetCurrent()
+                self.step()
+            }
+        }
+        ticker?.start(on: display)
         if timer != nil { return }
         // Turned off once for the whole slide rather than on every step (upstream does it per frame change).
         if let app, app.getIndividual(Ax.enhancedUserInterfaceAttr).valueOrNil == true {
             app.set(Ax.enhancedUserInterfaceAttr, false)
             didTurnOffEnhancedUserInterface = true
         }
-        let timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent(), Self.frameInterval, 0, 0) { [weak self] _ in
-            self?.step()
+        // The timer only steps while the screen isn't telling us about its frames (before the first one, or never).
+        let timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + Self.frameInterval, Self.frameInterval, 0, 0) { [weak self] _ in
+            guard let self, CFAbsoluteTimeGetCurrent() - self.lastTick > Self.tickerSilence else { return }
+            self.step()
         }
         CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .commonModes)
         self.timer = timer
@@ -923,6 +951,7 @@ final class FrameAnimator {
         guard animations.isEmpty, let timer else { return }
         CFRunLoopTimerInvalidate(timer)
         self.timer = nil
+        ticker?.stop()
         if didTurnOffEnhancedUserInterface, let app {
             app.set(Ax.enhancedUserInterfaceAttr, true)
             didTurnOffEnhancedUserInterface = false
@@ -945,7 +974,7 @@ final class FrameAnimator {
                 checkLater(animation.window, id: id, animation.to, delays: [0.08, 0.3, 0.6, 1.0])
                 continue
             }
-            let eased = animation.isLongTrip
+            let eased = animation.easesIn
                 ? CGFloat(progress < 0.5 ? 4 * pow(progress, 3) : 1 - pow(-2 * progress + 2, 3) / 2) // ease-in-out cubic
                 : CGFloat(1 - pow(1 - progress, 3)) // ease-out cubic
             let frame = animation.from.interpolated(to: animation.to, eased)
@@ -973,6 +1002,8 @@ final class FrameAnimator {
             guard isAlive else {
                 animations[id] = nil
                 AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
+                // Still there, so its app was only too busy to answer: it's put in its tile once it does.
+                if windowServerRect(id) != nil { checkLater(animation.window, id: id, animation.to, delays: [0.3, 1.0, 2.0]) }
                 continue
             }
             updated.current = frame
@@ -997,9 +1028,13 @@ final class FrameAnimator {
     private func checkLater(_ window: AXUIElement, id: UInt32, _ target: Rect, delays: [CFTimeInterval] = [0.3, 1.0]) {
         guard let delay = delays.first else { return }
         let timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + delay, 0, 0, 0) { [weak self] _ in
-            guard let self, self.animations[id] == nil, self.lastTargets[id]?.isClose(to: target) == true, !isLeftMouseButtonPressed,
-                  let actual = getAxRect(window: window), actual.isClearlyOff(from: target)
-            else { return }
+            guard let self, self.animations[id] == nil, self.lastTargets[id]?.isClose(to: target) == true, !isLeftMouseButtonPressed else { return }
+            guard let actual = getAxRect(window: window) else {
+                // No answer, but the window is still there (a busy app): look again later.
+                if windowServerRect(id) != nil { self.checkLater(window, id: id, target, delays: Array(delays.dropFirst())) }
+                return
+            }
+            guard actual.isClearlyOff(from: target) else { return }
             // An app that had a size cut down (Terminal, after crossing screens) ignores being asked for the size it
             // thinks it already has; asking for a different one first gets it to listen. Terminal rounds sizes to its
             // character grid, so the difference has to be a few characters. Only a window that's too small was cut
@@ -1026,6 +1061,73 @@ final class FrameAnimator {
 }
 
 private var isLeftMouseButtonPressed: Bool { CGEventSource.buttonState(.combinedSessionState, button: .left) }
+
+/// Frame animation patch: calls `onTick` on a run loop's thread once for each frame a display draws, just after the
+/// frame. If the thread is still busy with the last one, the frame is skipped rather than queued.
+private final class DisplayTicker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var links: [CGDirectDisplayID: CVDisplayLink] = [:]
+    private var running: CGDirectDisplayID? = nil
+    private var isTickQueued = false
+    private let runLoop: CFRunLoop
+    private let onTick: () -> Void
+
+    init(runLoop: CFRunLoop, onTick: @escaping () -> Void) {
+        self.runLoop = runLoop
+        self.onTick = onTick
+    }
+
+    func start(on display: CGDirectDisplayID) {
+        if running == display { return }
+        stop()
+        var link = links[display]
+        if link == nil {
+            unsafe CVDisplayLinkCreateWithCGDisplay(display, &link)
+            guard let link else { return }
+            unsafe CVDisplayLinkSetOutputHandler(link) { [weak self] _, _, _, _, _ in
+                self?.tick()
+                return kCVReturnSuccess
+            }
+            links[display] = link
+        }
+        if let link, CVDisplayLinkStart(link) == kCVReturnSuccess { running = display }
+    }
+
+    func stop() {
+        if let running, let link = links[running] { CVDisplayLinkStop(link) }
+        running = nil
+    }
+
+    /// On the display link's own thread.
+    private func tick() {
+        let shouldQueue = lock.withLock {
+            if isTickQueued { return false }
+            isTickQueued = true
+            return true
+        }
+        guard shouldQueue else { return }
+        CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [self] in
+            lock.withLock { isTickQueued = false }
+            onTick()
+        }
+        CFRunLoopWakeUp(runLoop)
+    }
+
+    deinit { stop() }
+}
+
+private extension CGDirectDisplayID {
+    var refreshRate: Double { CGDisplayCopyDisplayMode(self)?.refreshRate ?? 0 }
+}
+
+private extension Point {
+    /// The display a point is on. Thread-safe, like the rest of the CGDisplay calls here.
+    var display: CGDirectDisplayID? {
+        var id: CGDirectDisplayID = 0
+        var count: UInt32 = 0
+        return unsafe CGGetDisplaysWithPoint(asCGPoint, 1, &id, &count) == .success && count > 0 ? id : nil
+    }
+}
 
 private extension Rect {
     func isClose(to other: Rect) -> Bool {
