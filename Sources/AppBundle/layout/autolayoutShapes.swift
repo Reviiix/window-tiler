@@ -46,10 +46,11 @@ func applyAutolayoutShapes() {
         }
         guard (2...maxWindowsPerScreen).contains(windows.count) else { continue }
         let newcomers = windows.filter { !previous.contains($0.windowId) }
-        var order = slotOrder(root)
+        var order = slotOrder(root, ignoring: Set(newcomers.map(\.windowId)))
         if newcomers.count == 1 {
-            order.removeAll { $0 == newcomers[0] }
             order.insert(newcomers[0], at: windows.count == 4 ? 1 : order.count) // 4: [a, new, b, c] -> [a/new | b/c]
+        } else {
+            order += newcomers
         }
         arrange(root, order)
     }
@@ -80,16 +81,20 @@ private func moveOverflowingNewWindows() {
 
 /// The windows in slot order: [top left, bottom left, top right, bottom right, then the corner splits in order] when the
 /// screen is in a corners shape, otherwise depth-first tree order (which is slot order for 1-3 windows).
+/// `ignored` windows (ones that just arrived, which AeroSpace binds next to the focused window) are left out, so they
+/// don't hide the shape the others are in.
 @MainActor
-private func slotOrder(_ root: TilingContainer) -> [Window] {
-    let treeOrder = root.allLeafWindowsRecursive
-    let columns = root.children.compactMap { $0 as? TilingContainer }
-    guard root.orientation == .h, root.children.count == 2, columns.count == 2,
-          columns.allSatisfy({ $0.orientation == .v && $0.children.count == 2 })
+private func slotOrder(_ root: TilingContainer, ignoring ignored: Set<OpaqueWindowId> = []) -> [Window] {
+    func isKept(_ node: TreeNode) -> Bool { (node as? Window).map { !ignored.contains($0.windowId) } ?? true }
+    let treeOrder = root.allLeafWindowsRecursive.filter(isKept)
+    let rootChildren = root.children.filter(isKept)
+    let columns = rootChildren.compactMap { $0 as? TilingContainer }
+    guard root.orientation == .h, rootChildren.count == 2, columns.count == 2,
+          columns.allSatisfy({ $0.orientation == .v && $0.children.filter(isKept).count == 2 })
     else { return treeOrder }
-    let corners: [[Window]] = columns.flatMap(\.children).map { node in
+    let corners: [[Window]] = columns.flatMap { $0.children.filter(isKept) }.map { node in
         if let window = node as? Window { return [window] }
-        return (node as? TilingContainer)?.children.compactMap { $0 as? Window } ?? []
+        return (node as? TilingContainer)?.children.compactMap { $0 as? Window }.filter(isKept) ?? []
     }
     guard corners.allSatisfy({ (1...2).contains($0.count) }), corners.joined().count == treeOrder.count else { return treeOrder }
     return corners.map { $0[0] } + cornerSplitOrder.compactMap { corners[$0].count == 2 ? corners[$0][1] : nil }
