@@ -373,8 +373,9 @@ final class MacApp: AbstractApp {
         let refreshed = try await thread
             .runInLoop(.cancellable) { [nsApp, windows, axApp, bgTabsScheduledForPrune] (job) -> ResOrTimeout<([UInt32: WindowLifeStatus], [UInt32: AxNativeTabGroupFingerprint])> in
                 let axWindows: [WindowIdAndAxUiElement]
+                var didListAxWindows = false // frame animation patch: ghost window check below needs a real list
                 switch axApp.threadGuarded.getIndividual(Ax.windowsAttr) {
-                    case .succ(let it): axWindows = it
+                    case .succ(let it): axWindows = it; didListAxWindows = true
                     case .fail: axWindows = []
                     case .timeout: return .timeout
                 }
@@ -396,6 +397,24 @@ final class MacApp: AbstractApp {
                     try job.checkCancellation()
                     try aliveOrInvisible.getOrRegisterAxWindow(windowId: id, window, nsApp, job)
                     aliveWindowIds.insert(id)
+                }
+
+                // Frame animation patch: some apps (Fork, for example) hide a window when it's closed instead of
+                // destroying it, so its AX element never dies and AeroSpace keeps an empty tile for it forever. Treat a
+                // window as closed when its app no longer lists it, it isn't on screen, and it isn't minimised or in
+                // native fullscreen (windows AeroSpace hides in a corner are still listed and on screen).
+                if didListAxWindows && !experimentalNativeTabs && !nsApp.isHidden {
+                    let unlisted = aliveOrInvisible.keys.filter { !aliveWindowIds.contains($0) }
+                    if !unlisted.isEmpty {
+                        let onScreen = Set(((CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]) ?? [])
+                            .compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value })
+                        for id in unlisted where !onScreen.contains(id) {
+                            guard let ax = aliveOrInvisible[id]?.ax else { continue }
+                            if ax.getIndividual(Ax.minimizedAttr).valueOrNil == true { continue }
+                            if ax.getIndividual(Ax.isFullscreenAttr).valueOrNil == true { continue }
+                            aliveOrInvisible.removeValue(forKey: id)
+                        }
+                    }
                 }
 
                 windows.threadGuarded = aliveOrInvisible
