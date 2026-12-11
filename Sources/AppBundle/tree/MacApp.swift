@@ -801,6 +801,8 @@ final class FrameAnimator {
     private var animations: [UInt32: Animation] = [:]
     private var lastTargets: [UInt32: Rect] = [:]
     private var parked: Set<UInt32> = []
+    /// Where a window was last seen when it wasn't where its tile says, and how often that's been corrected.
+    private var refusals: [UInt32: (shown: Rect, time: CFAbsoluteTime, tries: Int)] = [:]
     private var timer: CFRunLoopTimer? = nil
     private var app: AXUIElement? = nil
     private var pid: pid_t = 0
@@ -830,8 +832,31 @@ final class FrameAnimator {
         let wasParked = parked.remove(id) != nil
         let repeatsLastTarget = animations[id] == nil && lastTargets[id]?.isClose(to: target) == true
         lastTargets[id] = target
-        guard let from = animations[id]?.current ?? getAxRect(window: window),
-              !from.isClose(to: target), !wasParked, !repeatsLastTarget, !isLeftMouseButtonPressed, from.isMostlyOnScreen
+        // A window at rest that's asked for the frame it already has (every window but the one that changed, on every
+        // layout pass) costs one look at the window server instead of four writes to its app.
+        var wasMovedAway = false
+        if repeatsLastTarget, !wasParked, let shown = windowServerRect(id) {
+            if shown.isClose(to: target) { return }
+            // Not where it was put. If it's exactly where the last try left it, the app won't take the frame (a
+            // minimum size, Terminal's text grid): trying again changes nothing. A window that's a long way out is
+            // tried again a couple of times, in case the app was only busy.
+            let now = CFAbsoluteTimeGetCurrent()
+            if let last = refusals[id], last.shown.isClose(to: shown) {
+                let mayRetry = shown.isClearlyOff(from: target) && last.tries < 3 && now - last.time > 1
+                if !mayRetry { return }
+                refusals[id] = (shown, now, last.tries + 1)
+            } else {
+                refusals[id] = (shown, now, 1)
+                // Something else moved it (dropped back on its own tile after a drag): it slides home.
+                wasMovedAway = abs(shown.topLeftX - target.topLeftX) > 8 || abs(shown.topLeftY - target.topLeftY) > 8
+            }
+        } else if !repeatsLastTarget {
+            refusals[id] = nil
+        }
+        guard let from = animations[id]?.current ?? getAxRect(window: window) else { return stopTimerIfIdle() }
+        // Already there (a window that was tiled before AeroSpace started, or one whose tile came back).
+        if animations[id] == nil, from.isClose(to: target), !wasParked { return }
+        guard !from.isClose(to: target), !wasParked, !repeatsLastTarget || wasMovedAway, !isLeftMouseButtonPressed, from.isMostlyOnScreen
         else {
             if animations.removeValue(forKey: id) != nil { AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id) }
             jump(window, target)
@@ -852,6 +877,7 @@ final class FrameAnimator {
     func markParked(_ id: UInt32) {
         parked.insert(id)
         lastTargets[id] = nil
+        refusals[id] = nil
     }
 
     /// Ends a running slide where it is (the window is going fullscreen, minimised or closed).
@@ -976,8 +1002,13 @@ final class FrameAnimator {
             else { return }
             // An app that had a size cut down (Terminal, after crossing screens) ignores being asked for the size it
             // thinks it already has; asking for a different one first gets it to listen. Terminal rounds sizes to its
-            // character grid, so the difference has to be a few characters.
-            window.set(Ax.sizeAttr, CGSize(width: max(100, target.width - 60), height: max(100, target.height - 60)))
+            // character grid, so the difference has to be a few characters. Only a window that's too small was cut
+            // down: one that's too big has a minimum size, and shrinking it first would only make it flicker.
+            if actual.width < target.width - 24 || actual.height < target.height - 24 {
+                window.set(Ax.sizeAttr, CGSize(width: max(100, target.width - 60), height: max(100, target.height - 60)))
+            }
+            // The correction is AeroSpace's own doing: its notifications mustn't start another refresh.
+            AnimatingWindowRegistry.shared.markFinished(pid: self.pid, id: id)
             self.jump(window, target)
             self.checkLater(window, id: id, target, delays: Array(delays.dropFirst()))
         }
@@ -1039,6 +1070,15 @@ private extension Rect {
 @_silgen_name("CGSMainConnectionID") private func CGSMainConnectionID() -> Int32
 @_silgen_name("CGSGetActiveSpace") private func CGSGetActiveSpace(_ cid: Int32) -> Int
 @_silgen_name("CGSCopySpacesForWindows") private func CGSCopySpacesForWindows(_ cid: Int32, _ mask: Int32, _ wids: CFArray) -> Unmanaged<CFArray>?
+@_silgen_name("CGSGetWindowBounds") private func CGSGetWindowBounds(_ cid: Int32, _ wid: UInt32, _ rect: UnsafeMutablePointer<CGRect>) -> Int32
+
+/// Frame animation patch: where the window server has a window right now, without asking its app (about 15
+/// microseconds; a write to the app is milliseconds and makes it lay out again). nil if the window is gone.
+private func windowServerRect(_ id: UInt32) -> Rect? {
+    var bounds = CGRect.zero
+    guard CGSGetWindowBounds(CGSMainConnectionID(), id, &bounds) == 0, bounds.width > 0, bounds.height > 0 else { return nil }
+    return Rect(topLeftX: bounds.minX, topLeftY: bounds.minY, width: bounds.width, height: bounds.height)
+}
 
 extension Rect {
     /// Frame animation patch: the windows of a macOS tab group share a frame, apart from the height a tab bar adds.
