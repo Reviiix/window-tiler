@@ -42,9 +42,16 @@ public final class SecureInputPanel: NSPanelHud {
     }
 }
 
+// An ObservableObject instead of @State: @State is a SwiftUI macro whose compiler plugin only ships with Xcode.
+@MainActor
+final class SecureInputViewState: ObservableObject {
+    @Published var isMinimized: Bool = true
+    @Published var reportedOwner = unknownAppText
+}
+
 struct SecureInputView: View {
-    @State var isMinimized: Bool = true
-    @State private var reportedOwner = unknownAppText
+    @StateObject private var state = SecureInputViewState()
+    private var isMinimized: Bool { state.isMinimized }
 
     @Environment(\.colorScheme) var colorScheme: ColorScheme
     private var fontColor: Color {
@@ -63,7 +70,7 @@ struct SecureInputView: View {
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("AeroSpace cannot respond to keyboard shortcuts while **Secure Input** is active. **Secure Input** is a macOS security feature that prevents applications from reading keyboard events.")
-                    Text("**Secure Input** is activated by: \(reportedOwner)")
+                    Text("**Secure Input** is activated by: \(state.reportedOwner)")
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -77,9 +84,9 @@ struct SecureInputView: View {
             if !isMinimized {
                 SecureInputPanel.shared.refresh()
             } else {
-                reportedOwner = reportedSecureInputOwner()
+                state.reportedOwner = reportedSecureInputOwner()
             }
-            isMinimized.toggle()
+            state.isMinimized.toggle()
             SecureInputPanel.shared.updateFrame(isMinimized: isMinimized)
         }
         .frame(
