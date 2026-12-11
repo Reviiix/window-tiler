@@ -124,15 +124,15 @@ private func refresh() async throws {
     let aliveWindowIds = mapping.values.compactMap(\.valueOrNilIfTimeout).flatMap(\.keys).toSet()
     let timedOutApps = mapping.filter { $0.value == .timeout }.keys.toSet()
 
+    // Frame animation patch: windows are registered before closed ones are collected, so a tab coming to the front
+    // of a macOS tab group can take the tile of the one that closed (MacApp.applyWindowStatuses).
+    for (app, windows) in mapping {
+        try await app.applyWindowStatuses(windows.valueOrNilIfTimeout ?? [:])
+    }
     for window in MacWindow.allWindows {
         if !aliveWindowIds.contains(window.windowId) && !timedOutApps.contains(window.macApp) {
             window.lifeStatus = .dead
             window.garbageCollect(skipClosedWindowsCache: false)
-        }
-    }
-    for (app, windows) in mapping {
-        for (windowId, lifeStatus) in windows.valueOrNilIfTimeout ?? [:] {
-            try await MacWindow.getOrRegister(windowId: windowId, macApp: app)?.lifeStatus = lifeStatus
         }
     }
 
@@ -150,14 +150,14 @@ func refreshObs(_: AXObserver, _: AXUIElement, notif: CFString, _: UnsafeMutable
         if notif == kAXUIElementDestroyedNotification as String, let pid, let app = MacApp.allAppsMap[pid],
            let token: RunSessionGuard = .isServerEnabled
         {
-            if (try? await runLightSession(.ax(notif), token) { try await app.garbageCollectDeadWindowsNow() }) != nil { return }
+            if (try? await runLightSession(.ax(notif), token) { try await app.refreshWindowsNow() }) != nil { return }
         }
         // Frame animation patch: likewise, a new window tiles once its own app has answered, not every app (a busy
         // app, like a Unity editor mid-import, held new windows back for seconds).
         if notif == kAXWindowCreatedNotification as String, let pid, let app = MacApp.allAppsMap[pid],
            let token: RunSessionGuard = .isServerEnabled
         {
-            if (try? await runLightSession(.ax(notif), token) { try await app.registerNewWindowsNow() }) != nil { return }
+            if (try? await runLightSession(.ax(notif), token) { try await app.refreshWindowsNow() }) != nil { return }
         }
         scheduleCancellableCompleteRefreshSession(.ax(notif))
     }

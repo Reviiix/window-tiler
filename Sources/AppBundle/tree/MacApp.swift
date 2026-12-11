@@ -13,6 +13,7 @@ final class MacApp: AbstractApp {
     private let appAxSubscriptions: ThreadGuardedValue<[AxSubscription]> // keep subscriptions in memory
     private let windows: ThreadGuardedValue<[UInt32: AxWindow]> = .init([:])
     private let frameAnimator: ThreadGuardedValue<FrameAnimator> = .init(FrameAnimator()) // frame animation patch
+    @MainActor private var demotedTabs: [OpaqueWindowId: CFAbsoluteTime] = [:] // frame animation patch
     private var windowsCount = 0
     var lastFocusedNativeWindowOpaqueId: OpaqueWindowId? = nil
     private var thread: Thread?
@@ -423,10 +424,19 @@ final class MacApp: AbstractApp {
                 }
 
                 windows.threadGuarded = aliveOrInvisible
-                return .succ((
-                    aliveOrInvisible.keys.associate(with: { it in !experimentalNativeTabs || aliveWindowIds.contains(it) ? .alive : .invisible }),
-                    aliveOrInvisible.mapValues(\.fingerprint),
-                ))
+                var statuses: [UInt32: WindowLifeStatus] = aliveOrInvisible.keys
+                    .associate(with: { it in !experimentalNativeTabs || aliveWindowIds.contains(it) ? .alive : .invisible })
+                // Frame animation patch: the background tabs of a macOS tab group (Fork, Terminal, Finder) aren't
+                // listed by their app and are on no Space at all. They're invisible: no tile, but kept in the tree.
+                if !experimentalNativeTabs && didListAxWindows && !nsApp.isHidden {
+                    for id in statuses.keys where !aliveWindowIds.contains(id) {
+                        let spaces = (CGSCopySpacesForWindows(CGSMainConnectionID(), 7, [id] as CFArray)?.takeRetainedValue() as? [Int]) ?? []
+                        guard spaces.isEmpty, let ax = aliveOrInvisible[id]?.ax else { continue }
+                        if ax.getIndividual(Ax.minimizedAttr).valueOrNil == true { continue }
+                        statuses[id] = .invisible
+                    }
+                }
+                return .succ((statuses, aliveOrInvisible.mapValues(\.fingerprint)))
             }
         guard case .succ((var aliveOrInvisible, let fingerprints)) = refreshed else { return .timeout }
         bgTabsScheduledForPrune = []
@@ -449,37 +459,102 @@ final class MacApp: AbstractApp {
         return .succ(aliveOrInvisibleMap)
     }
 
-    /// Frame animation patch: called when one of this app's windows is destroyed. Drops this app's dead windows straight
-    /// away, without waiting for a complete refresh, which has to hear back from every running app first (a busy app,
-    /// like a Unity editor mid-import, can take a second or more to answer).
-    @MainActor func garbageCollectDeadWindowsNow() async throws {
-        guard let thread else { return }
-        let deadIds: [UInt32] = try await thread.runInLoop(.cancellable) { [windows] job in
-            var dead: [UInt32] = []
-            for (id, window) in windows.threadGuarded {
-                try job.checkCancellation()
-                if case .fail = window.ax.containingNativeWindowId() { dead.append(id) }
-            }
-            for id in dead { windows.threadGuarded.removeValue(forKey: id) }
-            return dead
-        }
-        for id in deadIds {
-            guard let windowId = opaqueWindowId(of: id), let window = MacWindow.allWindowsMap[windowId] else { continue }
-            setFrameJobs.removeValue(forKey: windowId)?.cancel()
+    /// Frame animation patch: called when one of this app's windows is created or destroyed. Brings this app's windows
+    /// up to date (and so tiles or re-tiles them) straight away, without waiting for a complete refresh, which has to
+    /// hear back from every running app first (a busy app, like a Unity editor mid-import, can take a second or more).
+    @MainActor func refreshWindowsNow() async throws {
+        guard case .succ(let statuses) = try await refreshAndGetAliveWindowIds(
+            frontmostAppBundleId: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+        ) else { return }
+        try await applyWindowStatuses(statuses)
+        for window in MacWindow.allWindows where window.macApp === self && statuses[window.windowId] == nil {
+            setFrameJobs.removeValue(forKey: window.windowId)?.cancel()
             window.lifeStatus = .dead
             window.garbageCollect(skipClosedWindowsCache: false)
         }
     }
 
-    /// Frame animation patch: called when this app opens a window. Registers this app's new windows straight away (and
-    /// so tiles them), without waiting for a complete refresh, which has to hear back from every running app first.
-    @MainActor func registerNewWindowsNow() async throws {
-        guard case .succ(let windows) = try await refreshAndGetAliveWindowIds(
-            frontmostAppBundleId: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
-        ) else { return }
-        for (windowId, lifeStatus) in windows {
-            try await MacWindow.getOrRegister(windowId: windowId, macApp: self)?.lifeStatus = lifeStatus
+    /// Frame animation patch: registers this app's windows and sets their life status from a refresh.
+    /// A window that comes to the front of a macOS tab group (a tab switched to, a new tab, or the next tab after the
+    /// front one closed) takes the tile of the tab it replaces, instead of one of its own. It's recognised by either:
+    /// - its frame, which is the group's (the tile, or the old tab's own frame when the app keeps a size of its own),
+    ///   while the old tab is still shown or just closed. The old tab then stays invisible for up to a second while
+    ///   macOS sends it to the back (if it's still listed after that, it wasn't a tab and gets a tile again).
+    /// - a tiled window of the same app going to the back (only tabs do) in the same refresh, or within 1.5 s after it
+    ///   arrived. A new tab arrives with the app's default window size, before macOS fits it to the group.
+    /// Closed windows are left for the caller to collect, after this has had the chance to hand their tile on.
+    @MainActor func applyWindowStatuses(_ newStatuses: [OpaqueWindowId: WindowLifeStatus]) async throws {
+        var statuses = newStatuses
+        let now = CFAbsoluteTimeGetCurrent()
+        demotedTabs = demotedTabs.filter { now - $0.value < 1.0 && statuses[$0.key] == .alive }
+        for windowId in demotedTabs.keys { statuses[windowId] = .invisible }
+        if !demotedTabs.isEmpty { scheduleRefreshForDemotedTabs() }
+
+        // Compared with the windows shown after the last call, not their life status now: the focused window, a new
+        // tab included, is registered (alive) before the refresh gets here.
+        let shownBefore = shownWindowIds
+        let tiled = shownBefore.compactMap { MacWindow.allWindowsMap[$0] }.filter { $0.parent is TilingContainer }
+        var arrived: [MacWindow] = []
+        for (windowId, lifeStatus) in statuses {
+            guard let window = try await MacWindow.getOrRegister(windowId: windowId, macApp: self) else { continue }
+            window.lifeStatus = lifeStatus
+            if lifeStatus == .alive && !shownBefore.contains(windowId) && window.parent is TilingContainer { arrived.append(window) }
         }
+        defer { shownWindowIds = Set(statuses.filter { $0.value == .alive && demotedTabs[$0.key] == nil }.keys) }
+        if experimentalNativeTabs || !isTabTrackingStarted {
+            isTabTrackingStarted = true
+            return
+        }
+        var wentToBack = tiled.filter { statuses[$0.windowId] == .invisible && demotedTabs[$0.windowId] == nil }
+        recentlyArrivedWindows = recentlyArrivedWindows.filter {
+            now - $0.value < 1.5 && MacWindow.allWindowsMap[$0.key]?.lifeStatus == .alive
+        }
+
+        if !arrived.isEmpty {
+            var tiledFrames: [(window: MacWindow, frames: [Rect])] = []
+            for window in tiled {
+                let frames = [window.lastAppliedLayoutPhysicalRect, try await window.getAxRect(.cancellable)].compactMap { $0 }
+                tiledFrames.append((window, frames))
+            }
+            for window in arrived {
+                let rect = try await window.getAxRect(.cancellable)
+                if let rect, let index = tiledFrames.firstIndex(where: { $0.window != window && $0.frames.contains { $0.isSameTabGroupFrame(as: rect) } }) {
+                    let replaced = tiledFrames.remove(at: index).window
+                    wentToBack.removeAll { $0 == replaced }
+                    takeTile(of: replaced, for: window, now)
+                } else if wentToBack.count == 1 && arrived.count == 1 {
+                    takeTile(of: wentToBack.removeFirst(), for: window, now)
+                } else {
+                    recentlyArrivedWindows[window.windowId] = now
+                }
+            }
+        }
+        for replaced in wentToBack {
+            guard let (windowId, _) = recentlyArrivedWindows.max(by: { $0.value < $1.value }),
+                  let window = MacWindow.allWindowsMap[windowId], window.parent is TilingContainer
+            else { break }
+            recentlyArrivedWindows[windowId] = nil
+            takeTile(of: replaced, for: window, now)
+        }
+    }
+
+    @MainActor private var recentlyArrivedWindows: [OpaqueWindowId: CFAbsoluteTime] = [:]
+    @MainActor private var shownWindowIds: Set<OpaqueWindowId> = []
+    @MainActor private var isTabTrackingStarted = false
+
+    @MainActor private func takeTile(of replaced: MacWindow, for window: MacWindow, _ now: CFAbsoluteTime) {
+        guard replaced.parent is TilingContainer, window.parent != nil else { return }
+        _ = window.unbindFromParent()
+        let slot = replaced.unbindFromParent()
+        window.bind(to: slot.parent, adaptiveWeight: slot.adaptiveWeight, index: slot.index)
+        // A background tab stays next to its group (an invisible window takes no space); a closed one is collected.
+        replaced.bind(to: slot.parent, adaptiveWeight: slot.adaptiveWeight, index: slot.index + 1)
+        if replaced.lifeStatus == .alive {
+            replaced.lifeStatus = .invisible
+            demotedTabs[replaced.windowId] = now
+            scheduleRefreshForDemotedTabs()
+        }
+        autolayoutWindowReplaced(replaced.windowId, by: window.windowId)
     }
 
     private var bgTabsScheduledForPrune: Set<UInt32> = []
@@ -888,3 +963,22 @@ private extension Rect {
 @_silgen_name("CGSMainConnectionID") private func CGSMainConnectionID() -> Int32
 @_silgen_name("CGSGetActiveSpace") private func CGSGetActiveSpace(_ cid: Int32) -> Int
 @_silgen_name("CGSCopySpacesForWindows") private func CGSCopySpacesForWindows(_ cid: Int32, _ mask: Int32, _ wids: CFArray) -> Unmanaged<CFArray>?
+
+extension Rect {
+    /// Frame animation patch: the windows of a macOS tab group share a frame, apart from the height a tab bar adds.
+    func isSameTabGroupFrame(as other: Rect) -> Bool {
+        abs(topLeftX - other.topLeftX) <= 4 && abs(topLeftY - other.topLeftY) <= 4 && abs(width - other.width) <= 4 &&
+            abs(height - other.height) <= 60
+    }
+}
+
+/// Frame animation patch: a complete refresh once a replaced tab may count again (see MacApp.applyWindowStatuses).
+@MainActor private var demotedTabsRefreshTask: Task<(), any Error>? = nil
+@MainActor private func scheduleRefreshForDemotedTabs() {
+    if demotedTabsRefreshTask != nil { return }
+    demotedTabsRefreshTask = Task.startUnstructured { @MainActor in
+        try? await Task.sleep(for: .milliseconds(1100))
+        demotedTabsRefreshTask = nil
+        scheduleCancellableCompleteRefreshSession(.ax("nativeTabDemoted"))
+    }
+}
