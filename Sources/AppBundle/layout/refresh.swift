@@ -127,7 +127,9 @@ private func refresh() async throws {
     // Frame animation patch: windows are registered before closed ones are collected, so a tab coming to the front
     // of a macOS tab group can take the tile of the one that closed (MacApp.applyWindowStatuses).
     for (app, windows) in mapping {
-        try await app.applyWindowStatuses(windows.valueOrNilIfTimeout ?? [:])
+        // An app that didn't answer in time is left as it was, not treated as having no windows (which would wipe
+        // its tab and grow-in state).
+        if let statuses = windows.valueOrNilIfTimeout { try await app.applyWindowStatuses(statuses) }
     }
     for window in MacWindow.allWindows {
         if !aliveWindowIds.contains(window.windowId) && !timedOutApps.contains(window.macApp) {
