@@ -32,8 +32,8 @@ func resizedObs(_: AXObserver, ax: AXUIElement, notif: CFString, _: UnsafeMutabl
 
 @MainActor
 func resetManipulatedWithMouseIfPossible() async throws {
-    if currentlyManipulatedWithMouseWindowId != nil {
-        let wasDropped = dropTilingWindowOnOtherMonitorIfNeeded() // frame animation patch
+    let wasDropped = dropTilingWindowOnOtherMonitorIfNeeded() // frame animation patch
+    if currentlyManipulatedWithMouseWindowId != nil || wasDropped {
         currentlyManipulatedWithMouseWindowId = nil
         for workspace in Workspace.all {
             workspace.resetResizeWeightBeforeResizeRecursive()

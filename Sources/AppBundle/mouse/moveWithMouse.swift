@@ -142,15 +142,26 @@ extension Point {
 
 @MainActor private var windowDraggedToOtherMonitorId: OpaqueWindowId? = nil
 
-/// Called on mouse up, before currentlyManipulatedWithMouseWindowId is cleared. Returns whether the window was moved.
+/// Called on mouse up, before currentlyManipulatedWithMouseWindowId is cleared. Returns whether a window was moved.
+/// The dragged window is the one AeroSpace saw being dragged, or else the focused one: an app that reports its moves
+/// late (Claude, Unity) may not have reported any before a quick drag ends. Either way it only moves if, right now, its
+/// frame is centred on the monitor under the mouse. The window server knows that at once, so a quick drag isn't pulled
+/// back to where it came from.
 @MainActor
 func dropTilingWindowOnOtherMonitorIfNeeded() -> Bool {
     defer { windowDraggedToOtherMonitorId = nil }
-    guard isAutolayoutInstalled, let windowId = currentlyManipulatedWithMouseWindowId, windowId == windowDraggedToOtherMonitorId,
-          let window = Window.get(byId: windowId), case .tilingContainer = window.windowParentCases
+    guard isAutolayoutInstalled,
+          let window = currentlyManipulatedWithMouseWindowId.flatMap({ Window.get(byId: $0) }) ?? globalFocus.windowOrNil,
+          case .tilingContainer = window.windowParentCases,
+          let sourceWorkspace = window.nodeWorkspace
     else { return false }
     let targetWorkspace = mouseLocation.monitorApproximation.visibleWorkspace
-    guard targetWorkspace != window.nodeWorkspace else { return false }
+    guard targetWorkspace != sourceWorkspace,
+          let nativeId = (window as? MacWindow)?.macApp.nativeWindowId(of: window.windowId),
+          let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, nativeId) as? [[String: Any]])?.first,
+          let bounds = (info[kCGWindowBounds as String] as? [String: Any]).flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) }),
+          Point(x: bounds.midX, y: bounds.midY).monitorApproximation.visibleWorkspace == targetWorkspace
+    else { return false }
     resetClosedWindowsCache()
     window.bind(to: targetWorkspace.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
     _ = window.focusWindow()
