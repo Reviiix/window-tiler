@@ -41,14 +41,7 @@ public func menuBar(viewModel: TrayMenuModel) -> some Scene { // todo should it 
                 }
                 Divider()
             }
-            Button {
-                NSWorkspace.shared.open(URL(string: "https://github.com/sponsors/nikitabobko").orDie())
-                viewModel.sponsorshipMessage = sponsorshipPrompts.randomElement().orDie()
-            } label: {
-                Text("Sponsor AeroSpace on GitHub")
-                Text(viewModel.sponsorshipMessage)
-            }
-            Divider()
+            // Frame animation patch: the "Sponsor AeroSpace on GitHub" item is removed.
             Button(viewModel.isEnabled ? "Disable" : "Enable") {
                 Task.startUnstructured {
                     try await runLightSession(.menuBarButton, .forceRun) {
