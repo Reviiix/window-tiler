@@ -790,6 +790,8 @@ final class FrameAnimator {
         let start: CFAbsoluteTime
         let duration: CFTimeInterval
         var current: Rect
+        /// Long trips (to another screen) speed up and slow down gently; short ones ease out.
+        var isLongTrip: Bool = false
     }
 
     private var animations: [UInt32: Animation] = [:]
@@ -801,6 +803,9 @@ final class FrameAnimator {
     private var didTurnOffEnhancedUserInterface = false
     private static let frameInterval: CFTimeInterval = 1.0 / 120
     private static let slowStepLimit: CFTimeInterval = 0.05
+    private static let slowStepsBeforeGivingUp = 3
+    private static let longTripDistance: CGFloat = 600
+    private var slowSteps = 0
 
     func animate(_ window: AXUIElement, id: UInt32, to target: Rect, app: AXUIElement, pid: pid_t, duration: CFTimeInterval, growFrom: Rect? = nil) {
         self.app = app
@@ -830,7 +835,12 @@ final class FrameAnimator {
             stopTimerIfIdle()
             return
         }
-        animations[id] = Animation(window: window, from: from, to: target, start: CFAbsoluteTimeGetCurrent(), duration: duration, current: from)
+        // A long trip (to another screen) takes longer, so it reads as a move rather than a jump: up to twice as long.
+        let distance = hypot(target.center.x - from.center.x, target.center.y - from.center.y)
+        let isLongTrip = distance > Self.longTripDistance
+        let tripDuration = isLongTrip ? duration * (1 + min(1, (distance - Self.longTripDistance) / 1600)) : duration
+        animations[id] = Animation(window: window, from: from, to: target, start: CFAbsoluteTimeGetCurrent(), duration: tripDuration,
+                                   current: from, isLongTrip: isLongTrip)
         AnimatingWindowRegistry.shared.markAnimating(pid: pid, id: id)
         startTimerIfNeeded()
     }
@@ -898,25 +908,39 @@ final class FrameAnimator {
             if progress >= 1 {
                 animations[id] = nil
                 _ = try? setFrame(animation.window, animation.to.topLeftCorner, animation.to.size, RunLoopJob(.nonCancellable))
+                // Apps keep a window inside the screen it's on (Terminal): a size that only fits at the destination is
+                // cut down until the window gets there. Ask for it again once it's there.
+                if animation.isLongTrip { animation.window.set(Ax.sizeAttr, animation.to.size) }
                 AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
-                checkLater(animation.window, id: id, animation.to)
+                checkLater(animation.window, id: id, animation.to, delays: [0.08, 0.3, 0.6, 1.0])
                 continue
             }
-            let eased = CGFloat(1 - pow(1 - progress, 3)) // ease-out cubic
+            let eased = animation.isLongTrip
+                ? CGFloat(progress < 0.5 ? 4 * pow(progress, 3) : 1 - pow(-2 * progress + 2, 3) / 2) // ease-in-out cubic
+                : CGFloat(1 - pow(1 - progress, 3)) // ease-out cubic
             let frame = animation.from.interpolated(to: animation.to, eased)
+            // Resizing is what's slow for most apps (they redraw), so the size is only written when it changes.
+            let isResizing = abs(frame.width - animation.current.width) >= 0.5 || abs(frame.height - animation.current.height) >= 0.5
             // A failed write means the window is gone (closed, or its app quit).
-            guard animation.window.set(Ax.sizeAttr, frame.size) else {
+            guard isResizing ? animation.window.set(Ax.sizeAttr, frame.size) : animation.window.set(Ax.topLeftCornerAttr, frame.topLeftCorner) else {
                 animations[id] = nil
                 AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
                 continue
             }
-            animation.window.set(Ax.topLeftCornerAttr, frame.topLeftCorner)
+            if isResizing { animation.window.set(Ax.topLeftCornerAttr, frame.topLeftCorner) }
             var updated = animation
             updated.current = frame
             animations[id] = updated
         }
-        // Too slow to look smooth (a busy or heavy app): finish now rather than stutter and hold up its AX thread.
-        if CFAbsoluteTimeGetCurrent() - stepStart > Self.slowStepLimit { finishAll() }
+        // Too slow to look smooth (a busy or heavy app): finish now rather than stutter and hold up its AX thread. A
+        // single slow step is let go: a window crossing to a screen with another scale redraws once on the way.
+        if CFAbsoluteTimeGetCurrent() - stepStart > Self.slowStepLimit {
+            slowSteps += 1
+            if slowSteps >= Self.slowStepsBeforeGivingUp { finishAll() }
+        } else {
+            slowSteps = 0
+        }
+        if animations.isEmpty { slowSteps = 0 }
         stopTimerIfIdle()
     }
 
@@ -930,6 +954,10 @@ final class FrameAnimator {
             guard let self, self.animations[id] == nil, self.lastTargets[id]?.isClose(to: target) == true, !isLeftMouseButtonPressed,
                   let actual = getAxRect(window: window), actual.isClearlyOff(from: target)
             else { return }
+            // An app that had a size cut down (Terminal, after crossing screens) ignores being asked for the size it
+            // thinks it already has; asking for a different one first gets it to listen. Terminal rounds sizes to its
+            // character grid, so the difference has to be a few characters.
+            window.set(Ax.sizeAttr, CGSize(width: max(100, target.width - 60), height: max(100, target.height - 60)))
             self.jump(window, target)
             self.checkLater(window, id: id, target, delays: Array(delays.dropFirst()))
         }
@@ -940,6 +968,8 @@ final class FrameAnimator {
         guard let app else { return }
         _ = try? disableAnimations(app: app, RunLoopJob(.nonCancellable)) {
             try setFrame(window, target.topLeftCorner, target.size, RunLoopJob(.nonCancellable))
+            // The size again once the window is in place, in case its old screen cut it down (see step()).
+            window.set(Ax.sizeAttr, target.size)
         }
     }
 }
