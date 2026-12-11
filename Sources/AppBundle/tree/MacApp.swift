@@ -912,7 +912,7 @@ final class FrameAnimator {
                 // cut down until the window gets there. Ask for it again once it's there.
                 if animation.isLongTrip { animation.window.set(Ax.sizeAttr, animation.to.size) }
                 AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
-                checkLater(animation.window, id: id, animation.to, delays: [0.08, 0.3, 1.0])
+                checkLater(animation.window, id: id, animation.to, delays: [0.08, 0.3, 0.6, 1.0])
                 continue
             }
             let eased = animation.isLongTrip
