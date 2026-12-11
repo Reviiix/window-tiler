@@ -912,7 +912,7 @@ final class FrameAnimator {
                 if animation.isLongTrip { animation.window.set(Ax.topLeftCornerAttr, animation.to.topLeftCorner) }
                 _ = try? setFrame(animation.window, animation.to.topLeftCorner, animation.to.size, RunLoopJob(.nonCancellable))
                 AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
-                checkLater(animation.window, id: id, animation.to)
+                checkLater(animation.window, id: id, animation.to, delays: [0.08, 0.3, 1.0])
                 continue
             }
             let eased = animation.isLongTrip
@@ -955,8 +955,9 @@ final class FrameAnimator {
                   let actual = getAxRect(window: window), actual.isClearlyOff(from: target)
             else { return }
             // An app that had a size cut down (Terminal, after crossing screens) ignores being asked for the size it
-            // thinks it already has; asking for a slightly different one first gets it to listen.
-            window.set(Ax.sizeAttr, CGSize(width: target.width - 2, height: target.height - 2))
+            // thinks it already has; asking for a different one first gets it to listen. Terminal rounds sizes to its
+            // character grid, so the difference has to be a few characters.
+            window.set(Ax.sizeAttr, CGSize(width: max(100, target.width - 60), height: max(100, target.height - 60)))
             self.jump(window, target)
             self.checkLater(window, id: id, target, delays: Array(delays.dropFirst()))
         }
