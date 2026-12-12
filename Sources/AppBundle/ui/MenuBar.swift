@@ -6,10 +6,7 @@ import SwiftUI
 public func menuBar(viewModel: TrayMenuModel) -> some Scene { // todo should it be converted to "SwiftUI struct"?
     MenuBarExtra {
         let shortIdentification = "\(aeroSpaceAppName) v\(aeroSpaceAppVersion) \(gitShortHash)"
-        let identification      = "\(aeroSpaceAppName) v\(aeroSpaceAppVersion) \(gitHash)"
-        Text(shortIdentification)
-        Button("Copy to clipboard") { identification.copyToClipboard() }
-            .keyboardShortcut("C", modifiers: .command)
+        Text(shortIdentification) // frame animation patch: "Copy to clipboard" is removed
         Divider()
 
         if viewModel.axPermissionStatus == .granted {
@@ -27,11 +24,11 @@ public func menuBar(viewModel: TrayMenuModel) -> some Scene { // todo should it 
                 Divider()
             }
             if let token: RunSessionGuard = .isServerEnabled {
-                Text("Workspaces:")
+                Text("Screens:")
                 ForEach(viewModel.workspaces, id: \.name) { workspace in
                     Button {
                         Task.startUnstructured {
-                            try await runLightSession(.menuBarButton, token) { _ = Workspace.get(byName: workspace.name).focusWorkspace() }
+                            try await runLightSession(.menuBarButton, token) { _ = Workspace.get(byName: workspace.workspaceName).focusWorkspace() }
                         }
                     } label: {
                         Toggle(isOn: .constant(workspace.isFocused)) {
@@ -50,7 +47,7 @@ public func menuBar(viewModel: TrayMenuModel) -> some Scene { // todo should it 
                     }
                 }
             }.keyboardShortcut("E", modifiers: .command)
-            getExperimentalUISettingsMenu(viewModel: viewModel)
+            // Frame animation patch: the "Experimental UI Settings" menu is removed; the menu bar always shows squares.
             openConfigButton()
             reloadConfigButton(warningsAsErrors: false)
         } else {
