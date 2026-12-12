@@ -8,7 +8,6 @@ swiftlint=0
 swiftformat=0
 xcodegen=0
 bundler=0
-periphery=0
 while test $# -gt 0; do
     case $1 in
         --complgen) complgen=1; shift ;;
@@ -16,7 +15,6 @@ while test $# -gt 0; do
         --xcodegen) xcodegen=1; shift ;;
         --swiftformat) swiftformat=1; shift ;;
         --bundler) bundler=1; shift ;;
-        --periphery) periphery=1; shift ;;
         --all) all=1; shift ;;
         *) echo "Unknown option $1"; exit 1 ;;
     esac
@@ -102,12 +100,3 @@ if test $all == 1 || test $swiftformat == 1; then
         swiftformat.artifactbundle/swiftformat-$swiftformat_version-macos/bin/swiftformat
 fi
 
-if test $all == 1 || test $periphery == 1; then
-    # https://github.com/nikitabobko/periphery/releases
-    periphery_version=1.0.0
-    lazy-download-zip-and-link-bin \
-        periphery \
-        https://github.com/nikitabobko/periphery/releases/download/v$periphery_version/periphery-arm-v$periphery_version.zip \
-        '28ef394d85c0b7edc76b9060f519cc03742c865c4a922a2e8efe27344e5e2132  .deps/periphery/dist/zip.zip' \
-        periphery
-fi
