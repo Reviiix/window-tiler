@@ -93,6 +93,7 @@ final class MacWindow: Window {
         }
         showClosingStandIn(for: self) // frame animation patch
         macApp.forgetClosedWindow(windowId) // frame animation patch
+        MacApp.closedTabsHeld[windowId] = nil // frame animation patch
         autolayoutWindowClosed(windowId) // frame animation patch
         if !skipClosedWindowsCache { cacheClosedWindowIfNeeded() }
         let parent = unbindFromParent().parent

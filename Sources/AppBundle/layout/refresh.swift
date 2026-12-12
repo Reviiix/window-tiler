@@ -144,6 +144,7 @@ private func refresh() async throws {
     }
     for window in MacWindow.allWindows {
         if !aliveWindowIds.contains(window.windowId) && !timedOutApps.contains(window.macApp) {
+            if window.macApp.holdsClosedTab(window) { continue } // frame animation patch
             window.lifeStatus = .dead
             window.garbageCollect(skipClosedWindowsCache: false)
         }
