@@ -33,7 +33,20 @@ struct EnableCommand: Command {
             await activateMode_nonCancellable(mainModeId)
         } else {
             await activateMode_nonCancellable(nil)
+            handWindowsBackToMacos() // frame animation patch
         }
         return .succ
+    }
+}
+
+/// Frame animation patch: disabled, the windows are left to macOS as if Window Tiler weren't running. Slides and the
+/// late checks after them stop where they are (they'd otherwise go on writing frames for a second or two, and retry a
+/// window that refused its tile now and then for good), and windows of workspaces that aren't showing, which are kept
+/// tucked into a screen corner, are put back on their screen.
+@MainActor
+private func handWindowsBackToMacos() {
+    for window in MacWindow.allWindows {
+        window.macApp.stopFrameAnimation(window.windowId)
+        if window.isHiddenInCorner { window.unhideFromCorner(evenIfTiled: true) }
     }
 }
