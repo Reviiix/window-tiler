@@ -35,6 +35,7 @@ quit if the tool launched it.
 | `tabs.sh [monitor] [other\|same] [n] [extra]` | New tabs in a tab group that shares a column (with `extra` more windows on the screen): the group should keep its slot and the column its halves. |
 | `dragslow.sh [n] [other\|same] [x] [y]` | A slow-redraw window dragged from the laptop to the left screen: it should end in a tile there, not where it was let go. |
 | `rowdown.sh [n]` | Claude's window (Electron) sent from the right half of the left screen to its bottom row: it should never drop onto the laptop screen below. |
+| `disabled.sh [monitor]` | Disables Window Tiler, then drags, resizes, opens, closes and minimises windows: each should stay as macOS leaves it. Enables it again at the end. |
 | `closetab.sh [monitor] [same\|other] [tabs] [rounds]` | Closes the front tab of a group one at a time: the tab that comes forward should be the group's size from its first frame. |
 | `report.sh [--titles] [lines]` | Everything a bug report needs (versions, screens, windows, config, the end of the debug log) as Markdown, for the bug report form: `report.sh \| pbcopy`. |
 
