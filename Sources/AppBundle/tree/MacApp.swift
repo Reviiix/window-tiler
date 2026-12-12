@@ -563,6 +563,7 @@ final class MacApp: AbstractApp {
         window.bind(to: slot.parent, adaptiveWeight: slot.adaptiveWeight, index: slot.index)
         // A background tab stays next to its group (an invisible window takes no space); a closed one is collected.
         replaced.bind(to: slot.parent, adaptiveWeight: slot.adaptiveWeight, index: slot.index + 1)
+        window.markAsMostRecentChild() // the tab that's shown, not the one behind it, is where focus falls back to
         if replaced.lifeStatus == .alive {
             replaced.lifeStatus = .invisible
             demotedTabs[replaced.windowId] = now

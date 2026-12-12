@@ -176,6 +176,10 @@ private func slotOrder(_ root: TilingContainer, ignoring ignored: Set<OpaqueWind
 /// `join-with` would, without moving focus.
 @MainActor
 private func arrange(_ root: TilingContainer, _ windows: [Window]) {
+    // Binding marks a window as the most recently used, so the order they were really used in is put back afterwards
+    // (it decides where focus goes when a window closes).
+    let mostRecentFirst = root.windowsMostRecentFirst
+    defer { for window in mostRecentFirst.reversed() where window.parent != nil { window.markAsMostRecentChild() } }
     for window in windows { window.bind(to: root, adaptiveWeight: 1, index: INDEX_BIND_LAST) }
     root.layout = .tiles
     root.changeOrientation(.h)
@@ -190,5 +194,11 @@ private func arrange(_ root: TilingContainer, _ windows: [Window]) {
             }
         default:
             break
+    }
+}
+
+private extension TreeNode {
+    @MainActor var windowsMostRecentFirst: [Window] {
+        (self as? Window).map { [$0] } ?? _mruChildren.flatMap(\.windowsMostRecentFirst)
     }
 }
