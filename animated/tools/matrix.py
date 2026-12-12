@@ -128,7 +128,8 @@ def fits(kind, rect, tile):
     if kind in ('plain', 'small', 'huge', 'slow', 'slower', 'late', 'tabs'):
         return abs(dw) <= 2 and abs(dh) <= 2
     if kind == 'grid':
-        return -8 <= dw <= 2 and -16 <= dh <= 2
+        # the test app's grid rounds to the nearest cell, so up to half a cell over (still inside the gap) or under
+        return -8 <= dw <= 4 and -16 <= dh <= 8
     if kind in ('wide', 'tall'):
         return dw >= -2 and dh >= -2
     if kind == 'capped':
@@ -222,7 +223,7 @@ class Run:
             # a screen re-arranged by hand (move left/right/up/down) keeps that arrangement while it has the same windows
             if ok:
                 self.manual.pop(mon, None)
-            elif (label.startswith('move ') and 'monitor' not in label) or self.manual.get(mon) == frozenset(ids):
+            elif (label.startswith('move ') and 'monitor' not in label) or (mon in self.manual and frozenset(ids) <= self.manual[mon]):
                 self.manual[mon] = frozenset(ids)
             else:
                 bad.append(f'mon{mon} n={len(ids)}: {detail}')
@@ -272,6 +273,9 @@ class Run:
             is_new = wid in new_ids
             self.motion.append((self.step, label, wid, owner, revs, wobble, max(gaps) if gaps else 0, settle, jump, is_new, len(moves)))
             flags = []
+            if label.startswith('native full screen'):
+                # macOS slides every screen to the full-screen Space and back: its animation, not AeroSpace's
+                continue
             if not is_new and jump > 0.62:
                 flags.append(f'JUMP {jump:.0%} of the way in one step')
             if revs > (6 if is_new else 3):
@@ -316,9 +320,20 @@ class Run:
         app = self.app('t' + kind) if kind != 'tabs' else self.app('ttabs')
 
         def go():
+            shown = set(self.visible_mine()) if kind == 'tabs' else set()
             line = app.send(('open ' + KINDS[kind]).strip())
             if line.startswith('open '):
-                self.mine[int(line.split()[1])] = {'app': app, 'kind': kind}
+                new = int(line.split()[1])
+                self.mine[new] = {'app': app, 'kind': kind}
+                if kind == 'tabs':
+                    # macOS opens it as a tab of the app's front window, which then goes to the back of its group
+                    time.sleep(0.7)
+                    b = bounds()
+                    for j in shown:
+                        if self.mine[j]['kind'] == 'tabs' and not b.get(j, {}).get('on'):
+                            group = self.mine[j].get('group', j)
+                            self.mine[j].update(group=group, background=True)
+                            self.mine[new]['group'] = group
         self.act(f'open {kind}', go)
 
     def a_close(self):

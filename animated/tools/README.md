@@ -31,6 +31,9 @@ quit if the tool launched it.
 | `cross.sh [from] [to] [n]` | Traces a window moving to a tile on another screen. |
 | `slots.sh [monitor]` | Minimise and restore, and macOS full screen and back: windows should return to the slot they left. |
 | `least.sh [monitor] [minw] [minh]` | A window that can't shrink to its tile: it should get the room it needs and its neighbour the rest. |
+| `leastdrag.sh [monitor]` | Beside such a window: the divider should follow a drag and stay where it's left, and dragging the neighbour across it should swap them once. |
+| `tabs.sh [monitor] [other\|same] [n] [extra]` | New tabs in a tab group that shares a column (with `extra` more windows on the screen): the group should keep its slot and the column its halves. |
+| `dragslow.sh [n] [other\|same] [x] [y]` | A slow-redraw window dragged from the laptop to the left screen: it should end in a tile there, not where it was let go. |
 
 ## Reading a `matrix.py` log
 
@@ -42,3 +45,16 @@ quit if the tool launched it.
 
 The `late`, `slow` and `slower` kinds are deliberately badly behaved apps. Jumps and wobbles from them are expected;
 layout failures are not.
+
+Also expected: a `JUMP` for a test window (or any AppKit window) going from the laptop up to a screen above it. macOS
+keeps its title bar below the menu bar until it's put clear of that screen, so the way up is one step. Steps that go
+into macOS full screen aren't judged for motion at all: the system slides every screen to the full-screen Space.
+
+## Seeing why AeroSpace did something
+
+    touch ~/.aerospace-animated.log
+
+and restart AeroSpace. It then appends a line to that file for each decision that can't be seen from outside: a shape
+rebuilt (`arrange`), a window corrected after a slide (`look`, `retry`), a minimum size learned (`least-size`), a
+divider moved with the mouse (`divider`), a tab's tile handed on (`statuses`, `take tile`, `tab hand-over`). Delete the
+file and restart to turn it off. The window numbers are the ones `wins` prints.
