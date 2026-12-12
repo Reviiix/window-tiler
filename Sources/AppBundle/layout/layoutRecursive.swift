@@ -51,6 +51,9 @@ extension TreeNode {
                             let screen = context.workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
                             window.macApp.setAxFrame(window.windowId, point, CGSize(width: width, height: height),
                                                      growFrom: physicalRect.growInStart(on: screen))
+                        } else if isTilingWindowBeingMovedWithMouse, let window = window as? MacWindow {
+                            // Frame animation patch: the window that swaps places with the one being dragged slides.
+                            window.macApp.setAxFrame(window.windowId, point, CGSize(width: width, height: height), slidesDuringDrag: true)
                         } else {
                             window.setAxFrame(point, CGSize(width: width, height: height))
                         }

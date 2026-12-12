@@ -143,6 +143,10 @@ extension Point {
 
 @MainActor private var windowDraggedToOtherMonitorId: OpaqueWindowId? = nil
 @MainActor private var windowMovedWithMouseId: OpaqueWindowId? = nil
+/// A tiled window is being moved (not resized) with the mouse right now.
+@MainActor var isTilingWindowBeingMovedWithMouse: Bool {
+    windowMovedWithMouseId != nil && windowMovedWithMouseId == currentlyManipulatedWithMouseWindowId
+}
 
 /// Called on mouse up, before currentlyManipulatedWithMouseWindowId is cleared. Returns whether a window was moved.
 /// Moves the dragged window to the monitor under the mouse. The window counts as dragged if AeroSpace saw it being moved

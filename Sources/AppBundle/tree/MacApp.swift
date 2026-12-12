@@ -175,7 +175,7 @@ final class MacApp: AbstractApp {
         }
     }
 
-    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?, growFrom: Rect? = nil) {
+    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?, growFrom: Rect? = nil, slidesDuringDrag: Bool = false) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
         // Frame animation patch: full layout frames (position and size) go to the per-app FrameAnimator, which decides
         // whether to slide or jump. Everything else first finishes any running slide, then applies as upstream does.
@@ -191,6 +191,7 @@ final class MacApp: AbstractApp {
                     pid: pid,
                     duration: duration,
                     growFrom: growFrom,
+                    slidesDuringDrag: slidesDuringDrag,
                 )
                 return
             }
@@ -800,6 +801,9 @@ final class FrameAnimator {
         /// Speeds up gently as well as slowing down gently (a long trip that starts from rest).
         var easesIn: Bool = false
         var display: CGDirectDisplayID = 0
+        /// Set for a slide that began while the user was dragging another window (the one it swapped places with):
+        /// which press of the mouse button that was. It carries on through that press, and no other.
+        var startedDuringPress: UInt32? = nil
         var writtenSize: CGSize? = nil
         var writtenTopLeft: CGPoint? = nil
 
@@ -824,7 +828,10 @@ final class FrameAnimator {
     private static let longTripDistance: CGFloat = 600
     private var slowSteps = 0
 
-    func animate(_ window: AXUIElement, id: UInt32, to target: Rect, app: AXUIElement, pid: pid_t, duration: CFTimeInterval, growFrom: Rect? = nil) {
+    func animate(
+        _ window: AXUIElement, id: UInt32, to target: Rect, app: AXUIElement, pid: pid_t, duration: CFTimeInterval,
+        growFrom: Rect? = nil, slidesDuringDrag: Bool = false,
+    ) {
         self.app = app
         self.pid = pid
         // A new window grows into its tile from `growFrom` (apps with a minimum size start at that size instead).
@@ -861,6 +868,12 @@ final class FrameAnimator {
                 refusals[id] = (shown, now, 1)
                 // Something else moved it (dropped back on its own tile after a drag): it slides home.
                 wasMovedAway = abs(shown.topLeftX - target.topLeftX) > 8 || abs(shown.topLeftY - target.topLeftY) > 8
+                // With the button down that something is the user, dragging a window whose app hasn't told
+                // AeroSpace yet: it's left alone. Every release is followed by a pass that looks again.
+                if wasMovedAway && isLeftMouseButtonPressed {
+                    refusals[id] = nil
+                    return
+                }
             }
         } else if !repeatsLastTarget {
             refusals[id] = nil
@@ -868,7 +881,8 @@ final class FrameAnimator {
         guard let from = animations[id]?.current ?? getAxRect(window: window) else { return stopTimerIfIdle() }
         // Already there (a window that was tiled before AeroSpace started, or one whose tile came back).
         if animations[id] == nil, from.isClose(to: target), !wasParked { return }
-        guard !from.isClose(to: target), !wasParked, !repeatsLastTarget || wasMovedAway, !isLeftMouseButtonPressed, from.isMostlyOnScreen
+        guard !from.isClose(to: target), !wasParked, !repeatsLastTarget || wasMovedAway, from.isMostlyOnScreen,
+              !isLeftMouseButtonPressed || slidesDuringDrag
         else {
             if animations.removeValue(forKey: id) != nil { AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id) }
             jump(window, target)
@@ -888,7 +902,8 @@ final class FrameAnimator {
         // Stepped in time with the faster of the screens it's on.
         let display = [fromDisplay, toDisplay].compactMap { $0 }.max { $0.refreshRate < $1.refreshRate } ?? CGMainDisplayID()
         animations[id] = Animation(window: window, from: from, to: target, start: CFAbsoluteTimeGetCurrent(), duration: tripDuration,
-                                   current: from, isLongTrip: isLongTrip, easesIn: isLongTrip && !isAlreadyMoving, display: display)
+                                   current: from, isLongTrip: isLongTrip, easesIn: isLongTrip && !isAlreadyMoving, display: display,
+                                   startedDuringPress: slidesDuringDrag && isLeftMouseButtonPressed ? leftMouseDownCount : nil)
         AnimatingWindowRegistry.shared.markAnimating(pid: pid, id: id)
         startTimerIfNeeded()
     }
@@ -964,8 +979,13 @@ final class FrameAnimator {
     }
 
     private func step() {
-        // The user grabbed something: hand over immediately so a drag or resize is never fought or misread.
-        if isLeftMouseButtonPressed { return finishAll() }
+        // The user grabbed something: hand over immediately so a drag or resize is never fought or misread. Slides that
+        // the drag itself set off (a window making room for the dragged one) carry on.
+        if isLeftMouseButtonPressed {
+            let press = leftMouseDownCount
+            for (id, animation) in animations where animation.startedDuringPress != press { finish(id) }
+            if animations.isEmpty { return }
+        }
         let stepStart = CFAbsoluteTimeGetCurrent()
         for (id, animation) in animations {
             let progress = min(1, (stepStart - animation.start) / animation.duration)
@@ -1070,6 +1090,7 @@ final class FrameAnimator {
 }
 
 private var isLeftMouseButtonPressed: Bool { CGEventSource.buttonState(.combinedSessionState, button: .left) }
+private var leftMouseDownCount: UInt32 { CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown) }
 
 /// Frame animation patch: calls `onTick` on a run loop's thread once for each frame a display draws, just after the
 /// frame. If the thread is still busy with the last one, the frame is skipped rather than queued.
