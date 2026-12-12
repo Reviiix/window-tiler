@@ -281,6 +281,13 @@ final class MacApp: AbstractApp {
         }
     }
 
+    /// Frame animation patch: ends the window's slide where it is and forgets the frame it was given, so nothing more
+    /// is written to it (the user sent it into macOS full screen or minimised it).
+    func stopFrameAnimation(_ windowId: OpaqueWindowId) {
+        guard let nativeId = nativeWindowId(of: windowId) else { return }
+        _ = withWindowAsync(windowId, .cancellable) { [frameAnimator] _, _ in frameAnimator.threadGuarded.stop(nativeId) }
+    }
+
     func dumpWindowAxInfo(windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> [String: Json] {
         try await withWindow(windowId, cm) { window, job in
             dumpAxRecursive(window, .window)

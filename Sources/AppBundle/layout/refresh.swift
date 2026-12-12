@@ -47,6 +47,7 @@ func runHeavyCompleteRefreshSession(
             updateTrayText()
             SecureInputPanel.shared.refresh()
             try await normalizeLayoutReason()
+            updateFocusCache(nativeFocused) // frame animation patch: a window that just left the minimised ones can be focused now
             if shouldLayoutWorkspaces { try await layoutWorkspaces() }
         }
     }
@@ -61,6 +62,7 @@ func runHeavyCompleteRefreshSession(
 func runLightSession<T>(
     _ event: RefreshSessionEvent,
     _: RunSessionGuard,
+    syncsFocus: Bool = true, // frame animation patch
     body: @MainActor () async throws -> T,
 ) async throws -> T {
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
@@ -81,7 +83,7 @@ func runLightSession<T>(
         updateTrayText()
         SecureInputPanel.shared.refresh()
         if !event.isFocusFollowsMouse { try await layoutWorkspaces() }
-        if focusBefore != focusAfter {
+        if syncsFocus && focusBefore != focusAfter {
             focusAfter?.nativeFocus() // syncFocusToMacOs
         }
         if !event.isFocusFollowsMouse { scheduleCancellableCompleteRefreshSession(event) }
@@ -160,6 +162,13 @@ func refreshObs(_: AXObserver, _: AXUIElement, notif: CFString, _: UnsafeMutable
            let token: RunSessionGuard = .isServerEnabled
         {
             if (try? await runLightSession(.ax(notif), token) { try await app.refreshWindowsNow() }) != nil { return }
+        }
+        // Frame animation patch: and a window that's minimised or brought back. Focus is left to macOS here: when a
+        // window is minimised it picks the app's next window itself, and AeroSpace raising another would fight it.
+        if notif == kAXWindowMiniaturizedNotification as String || notif == kAXWindowDeminiaturizedNotification as String,
+           let pid, let app = MacApp.allAppsMap[pid], let token: RunSessionGuard = .isServerEnabled
+        {
+            if (try? await runLightSession(.ax(notif), token, syncsFocus: false) { try await normalizeLayoutReason(of: app) }) != nil { return }
         }
         scheduleCancellableCompleteRefreshSession(.ax(notif))
     }

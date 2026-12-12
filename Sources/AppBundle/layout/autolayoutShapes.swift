@@ -56,7 +56,13 @@ func applyAutolayoutShapes() {
         let newcomers = windows.filter { !previous.contains($0.windowId) }
         let ignored = Set(newcomers.map(\.windowId))
         var order = slotOrder(root, ignoring: ignored)
-        if newcomers.count == 1 && windows.count == 4 {
+        // Windows coming back (restored from the Dock, their app unhidden) go back to the slots they left.
+        let returning = newcomers.filter { returningSlots[$0.windowId] != nil }
+            .sorted { (returningSlots[$0.windowId] ?? 0) < (returningSlots[$1.windowId] ?? 0) }
+        if !returning.isEmpty {
+            order += newcomers.filter { returningSlots[$0.windowId] == nil }
+            for window in returning { order.insert(window, at: min(returningSlots[window.windowId] ?? 0, order.count)) }
+        } else if newcomers.count == 1 && windows.count == 4 {
             // The fourth window goes under whichever window has a column to itself, so the two already stacked stay
             // where they are: [a | b/c] -> [a/new | b/c], and the mirrored [a/b | c] -> [a/b | c/new].
             func isKept(_ node: TreeNode) -> Bool { (node as? Window).map { !ignored.contains($0.windowId) } ?? true }
@@ -70,7 +76,32 @@ func applyAutolayoutShapes() {
         }
         arrange(root, order)
     }
+    returningSlots.removeAll()
     for workspace in Workspace.all { workspace.normalizeContainers() }
+}
+
+/// Where the windows that have left the tiles for a while were (minimised, or their app hidden): the screen, and the
+/// slot in `slotOrder`. `returningSlots` holds the slots of the ones that came back since the last pass.
+@MainActor private var savedSlots: [OpaqueWindowId: (workspace: String, slot: Int)] = [:]
+@MainActor private var returningSlots: [OpaqueWindowId: Int] = [:]
+
+@MainActor
+func autolayoutRememberSlot(of window: Window, on workspace: Workspace) {
+    guard isAutolayoutOn, let slot = slotOrder(workspace.rootTilingContainer).firstIndex(of: window) else { return }
+    savedSlots[window.windowId] = (workspace.name, slot)
+}
+
+/// The screen a window that left the tiles should come back to, if it's still showing.
+@MainActor
+func autolayoutHome(of window: Window) -> Workspace? {
+    guard let saved = savedSlots[window.windowId] else { return nil }
+    return Workspace.all.first { $0.name == saved.workspace && $0.isVisible }
+}
+
+@MainActor
+func autolayoutWindowReturned(_ window: Window, to workspace: Workspace) {
+    guard let saved = savedSlots.removeValue(forKey: window.windowId), saved.workspace == workspace.name else { return }
+    returningSlots[window.windowId] = saved.slot
 }
 
 /// The screen is built into its shape again on the next pass, in tree order (after `flatten-workspace-tree`, which is

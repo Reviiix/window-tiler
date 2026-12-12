@@ -3,10 +3,27 @@ import Common
 @MainActor func normalizeLayoutReason() async throws {
     for workspace in Workspace.all {
         let windows: [Window] = workspace.allLeafWindowsRecursive
-        try await _normalizeLayoutReason(workspace: workspace, windows: windows)
+        try await _normalizeLayoutReason(windows.map { ($0, workspace) })
     }
-    try await _normalizeLayoutReason(workspace: globalFocus.workspace, windows: macosMinimizedWindowsContainer.children.filterIsInstance(of: Window.self))
+    try await _normalizeLayoutReason(minimizedWindowsWithHome())
     try await validateStillPopups()
+}
+
+/// Frame animation patch: the same for the windows of one app, which only has to wait for that app to answer (see
+/// refreshObs).
+@MainActor func normalizeLayoutReason(of app: MacApp) async throws {
+    func isOwn(_ window: Window) -> Bool { (window as? MacWindow)?.macApp === app }
+    for workspace in Workspace.all {
+        try await _normalizeLayoutReason(workspace.allLeafWindowsRecursive.filter(isOwn).map { ($0, workspace) })
+    }
+    try await _normalizeLayoutReason(minimizedWindowsWithHome().filter { isOwn($0.0) })
+}
+
+/// Frame animation patch: a minimised window comes back to the screen it left, if that's still showing, rather than to
+/// whichever screen has focus when it's restored (a click on the Dock doesn't move focus).
+@MainActor private func minimizedWindowsWithHome() -> [(Window, Workspace)] {
+    macosMinimizedWindowsContainer.children.filterIsInstance(of: Window.self)
+        .map { ($0, autolayoutHome(of: $0) ?? globalFocus.workspace) }
 }
 
 @MainActor private func validateStillPopups() async throws {
@@ -21,10 +38,11 @@ import Common
     }
 }
 
-@MainActor private func _normalizeLayoutReason(workspace: Workspace, windows: [Window]) async throws {
+@MainActor private func _normalizeLayoutReason(_ windows: [(Window, Workspace)]) async throws {
+    if windows.isEmpty { return }
     let cm = CancellationMode.cancellable
-    let states = try await windows.mapConcurrentlyOnMain(cm) { try await $0.getMacosWindowNativeState(cm) }
-    for (window, state) in zip(windows, states) {
+    let states = try await windows.map(\.0).mapConcurrentlyOnMain(cm) { try await $0.getMacosWindowNativeState(cm) }
+    for ((window, workspace), state) in zip(windows, states) {
         let isMacosFullscreen = state == .nativeFullscreen
         let isMacosMinimized = state == .nativeMinimized
         let isMacosWindowOfHiddenApp = !isMacosFullscreen && !isMacosMinimized &&
@@ -32,14 +50,19 @@ import Common
         switch window.layoutReason {
             case .standard:
                 guard let parent = window.windowParentCases else { continue }
+                let isTiled = parent.kind == .tilingContainer
                 switch true {
                     case isMacosFullscreen:
                         window.layoutReason = .macos(prevParentKind: parent.kind)
                         window.bind(to: workspace.macOsNativeFullscreenWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST)
                     case isMacosMinimized:
+                        // Frame animation patch: where it was is remembered, and it's left alone on its way out.
+                        if isTiled { autolayoutRememberSlot(of: window, on: workspace) }
+                        (window as? MacWindow).map { $0.macApp.stopFrameAnimation($0.windowId) }
                         window.layoutReason = .macos(prevParentKind: parent.kind)
                         window.bind(to: macosMinimizedWindowsContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
                     case isMacosWindowOfHiddenApp:
+                        if isTiled { autolayoutRememberSlot(of: window, on: workspace) } // frame animation patch
                         window.layoutReason = .macos(prevParentKind: parent.kind)
                         window.bind(to: workspace.macOsNativeHiddenAppsWindowsContainer, adaptiveWeight: WEIGHT_DOESNT_MATTER, index: INDEX_BIND_LAST)
                     default: break
@@ -65,6 +88,7 @@ import Common
             window.bindAsFloatingWindow(to: workspace)
         case .tilingContainer:
             relayoutResult = try await window.relayoutWindow(on: workspace, cm, forceTile: true)
+            if case .succ = relayoutResult { autolayoutWindowReturned(window, to: workspace) } // frame animation patch
         case .macosPopupWindowsContainer: // Since the window was minimized/fullscreened it was mistakenly detected as popup. Relayout the window
             relayoutResult = try await window.relayoutWindow(on: workspace, cm)
         case .macosMinimizedWindowsContainer, .macosFullscreenWindowsContainer, .macosHiddenAppsWindowsContainer: // wtf case, should never be possible. But If encounter it, let's just re-layout window
