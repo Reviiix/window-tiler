@@ -26,6 +26,7 @@ var experimentalNativeTabs: Bool { unsafe _experimentalNativeTabs == true }
 
         startUnixSocketServer()
         GlobalObserver.initObserver()
+        initDockBadges() // frame animation patch
         Workspace.garbageCollectUnusedWorkspaces() // init workspaces
         for monitor in Monitor.all {
             _ = monitor.getWorkspacesContainerOrCreate().children.filterIsInstance(of: Workspace.self)

@@ -46,6 +46,7 @@ func runHeavyCompleteRefreshSession(
             gcMonitors()
 
             updateTrayText()
+            scheduleDockBadgeUpdate() // frame animation patch
             SecureInputPanel.shared.refresh()
             try await normalizeLayoutReason()
             updateFocusCache(nativeFocused) // frame animation patch: a window that just left the minimised ones can be focused now
@@ -90,6 +91,7 @@ func runLightSession<T>(
         let focusAfter = globalFocus.windowOrNil
 
         updateTrayText()
+        scheduleDockBadgeUpdate() // frame animation patch
         SecureInputPanel.shared.refresh()
         if !event.isFocusFollowsMouse { try await layoutWorkspaces() }
         if syncsFocus && focusBefore != focusAfter {
