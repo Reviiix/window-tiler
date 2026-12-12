@@ -319,8 +319,11 @@ final class MacApp: AbstractApp {
     }
 
     func getMacosWindowNativeState(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> MacosWindowNativeState? {
-        try await withWindow(windowId, cm) { window, job in
+        try await withWindow(windowId, cm) { window, job -> MacosWindowNativeState? in
             let (isFullscreen, isMinimized) = window.getMultiple(Ax.isFullscreenAttr, Ax.minimizedAttr)
+            // Frame animation patch: no answer in time (a busy app) doesn't mean "an ordinary window". Read as that, a
+            // busy app's minimised window was given a tile, and the others slid aside for a window that wasn't there.
+            if case .timeout = isMinimized { return nil }
             if isFullscreen.valueOrNil == true { return .nativeFullscreen }
             if isMinimized.valueOrNil == true { return .nativeMinimized }
             return .normal

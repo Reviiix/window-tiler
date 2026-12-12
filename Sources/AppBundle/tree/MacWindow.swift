@@ -124,7 +124,11 @@ final class MacWindow: Window {
     override func isMacosFullscreen(_ cm: CancellationMode) async throws -> Bool { try await macApp.isMacosNativeFullscreen(windowId, cm) == true }
     override func isMacosMinimized(_ cm: CancellationMode) async throws -> Bool { try await macApp.isMacosNativeMinimized(windowId, cm) == true }
     override func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState {
-        try await macApp.getMacosWindowNativeState(windowId, cm) ?? .normal
+        // Frame animation patch: with no answer (a busy app), it's taken to be as it was.
+        if let state = try await macApp.getMacosWindowNativeState(windowId, cm) { return state }
+        if parent is MacosMinimizedWindowsContainer { return .nativeMinimized }
+        if parent is MacosFullscreenWindowsContainer || isNativeFullscreenInTile { return .nativeFullscreen }
+        return .normal
     }
 
     @MainActor override func nativeFocus() {
