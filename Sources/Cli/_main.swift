@@ -5,7 +5,7 @@ import Network
 
 let usage =
     """
-    USAGE: \(CommandLine.arguments.first ?? "aerospace") [-h|--help] [-v|--version] <subcommand> [<args>...]
+    USAGE: \(CommandLine.arguments.first ?? "window-tiler") [-h|--help] [-v|--version] <subcommand> [<args>...]
 
     SUBCOMMANDS:
     \(subcommandDescriptions.sortedBy { $0[0] }.toPaddingTable(columnSeparator: "   ").joined(separator: "\n"))
@@ -39,16 +39,16 @@ struct Main {
             }
             print(
                 """
-                aerospace CLI client version: \(cliClientVersionAndHash)
+                window-tiler CLI client version: \(cliClientVersionAndHash)
                 Window Tiler.app server version: \(serverVersionAndHash ?? "Unknown. The server is not responding")
                 """,
             )
             if serverVersionAndHash != nil && cliClientVersionAndHash != serverVersionAndHash {
                 eprint(
                     """
-                    Warning: AeroSpace client/server versions don't match. Possible fixes:
-                      - Restart AeroSpace.app (server restart is required after each update)
-                      - Reinstall and restart AeroSpace (corrupted installation)
+                    Warning: Window Tiler client/server versions don't match. Possible fixes:
+                      - Restart Window Tiler.app (server restart is required after each update)
+                      - Reinstall and restart Window Tiler (corrupted installation)
                     """,
                 )
             }
@@ -89,10 +89,10 @@ struct Main {
                 exit(
                     failExitCode,
                     err: """
-                        ERROR: Implicit stdin is detected (stdin is not TTY). Implicit stdin was forbidden in AeroSpace v0.20.0.
-                        1. Please supply '--stdin' flag to make stdin explicit and preserve old AeroSpace behavior
+                        ERROR: Implicit stdin is detected (stdin is not TTY). Implicit stdin is not allowed.
+                        1. Please supply '--stdin' flag to make stdin explicit and read it
                         2. You can also use '--no-stdin' flag to behave as if no stdin was supplied
-                        Breaking change issue: https://github.com/nikitabobko/AeroSpace/issues/1683
+
                         """,
                 )
             }
@@ -106,8 +106,8 @@ struct Main {
             }
         }
 
-        let windowId = ProcessInfo.processInfo.environment[AEROSPACE_WINDOW_ID].flatMap(UInt64.init).map(OpaqueWindowId.init)
-        let workspace = ProcessInfo.processInfo.environment[AEROSPACE_WORKSPACE]
+        let windowId = ProcessInfo.processInfo.environment[WINDOW_TILER_WINDOW_ID].flatMap(UInt64.init).map(OpaqueWindowId.init)
+        let workspace = ProcessInfo.processInfo.environment[WINDOW_TILER_WORKSPACE]
 
         // Handle subscribe command specially
         if parsedArgs is SubscribeCmdArgs {
@@ -122,12 +122,12 @@ struct Main {
         if ans.exitCode != EXIT_CODE_ZERO && ans.serverVersionAndHash != cliClientVersionAndHash {
             eprint(
                 """
-                Warning: AeroSpace client/server versions don't match
-                  - aerospace CLI client version: \(cliClientVersionAndHash)
+                Warning: Window Tiler client/server versions don't match
+                  - window-tiler CLI client version: \(cliClientVersionAndHash)
                   - Window Tiler.app server version: \(ans.serverVersionAndHash)
                   Possible fixes:
-                  - Restart AeroSpace.app (server restart is required after each update)
-                  - Reinstall and restart AeroSpace (corrupted installation)
+                  - Restart Window Tiler.app (server restart is required after each update)
+                  - Reinstall and restart Window Tiler (corrupted installation)
                 """,
             )
         }

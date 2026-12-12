@@ -4,13 +4,13 @@
   "AXCloseButton" : {
     "AXEnabled" : 1,
     "AXLayoutDirection" : 0,
-    "AXParent" : "AXUIElement(windowId_native=14283, title=\"/Users/bobko\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
+    "AXParent" : "AXUIElement(windowId_native=14283, title=\"/Users/user\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
     "AXRole" : "AXButton",
     "AXSubrole" : "AXCloseButton",
     "AXTitle" : null,
-    "AXTopLevelUIElement" : "AXUIElement(windowId_native=14283, title=\"/Users/bobko\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
-    "AXWindow" : "AXUIElement(windowId_native=14283, title=\"/Users/bobko\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
-    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription, AXEdited"
+    "AXTopLevelUIElement" : "AXUIElement(windowId_native=14283, title=\"/Users/user\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
+    "AXWindow" : "AXUIElement(windowId_native=14283, title=\"/Users/user\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
+    "Tiler.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription, AXEdited"
   },
   "AXDefaultButton" : null,
   "AXDocument" : null,
@@ -20,13 +20,13 @@
   "AXFullScreenButton" : {
     "AXEnabled" : 1,
     "AXLayoutDirection" : 0,
-    "AXParent" : "AXUIElement(windowId_native=14283, title=\"/Users/bobko\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
+    "AXParent" : "AXUIElement(windowId_native=14283, title=\"/Users/user\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
     "AXRole" : "AXButton",
     "AXSubrole" : "AXFullScreenButton",
     "AXTitle" : null,
-    "AXTopLevelUIElement" : "AXUIElement(windowId_native=14283, title=\"/Users/bobko\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
-    "AXWindow" : "AXUIElement(windowId_native=14283, title=\"/Users/bobko\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
-    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXChildren, AXHelp, AXPosition, AXRoleDescription"
+    "AXTopLevelUIElement" : "AXUIElement(windowId_native=14283, title=\"/Users/user\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
+    "AXWindow" : "AXUIElement(windowId_native=14283, title=\"/Users/user\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
+    "Tiler.AxIgnored" : "AXFrame, AXSize, AXFocused, AXChildren, AXHelp, AXPosition, AXRoleDescription"
   },
   "AXGrowArea" : null,
   "AXIdentifier" : "FinderWindow",
@@ -34,13 +34,13 @@
   "AXMinimizeButton" : {
     "AXEnabled" : 1,
     "AXLayoutDirection" : 0,
-    "AXParent" : "AXUIElement(windowId_native=14283, title=\"/Users/bobko\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
+    "AXParent" : "AXUIElement(windowId_native=14283, title=\"/Users/user\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
     "AXRole" : "AXButton",
     "AXSubrole" : "AXMinimizeButton",
     "AXTitle" : null,
-    "AXTopLevelUIElement" : "AXUIElement(windowId_native=14283, title=\"/Users/bobko\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
-    "AXWindow" : "AXUIElement(windowId_native=14283, title=\"/Users/bobko\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
-    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription"
+    "AXTopLevelUIElement" : "AXUIElement(windowId_native=14283, title=\"/Users/user\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
+    "AXWindow" : "AXUIElement(windowId_native=14283, title=\"/Users/user\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
+    "Tiler.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription"
   },
   "AXMinimized" : 0,
   "AXModal" : 0,
@@ -57,31 +57,31 @@
   ],
   "AXSize" : "<AXValue 0x600001995bc0> {value = w:1800.000000 h:1124.000000 type = kAXValueCGSizeType}",
   "AXSubrole" : "AXStandardWindow",
-  "AXTitle" : "/Users/bobko",
+  "AXTitle" : "/Users/user",
   "AXTitleUIElement" : "AXUIElement(windowId_native=14283, title=nil, role=\"AXStaticText\", subrole=nil)",
   "AXToolbarButton" : null,
   "AXValue" : null,
   "AXZoomButton" : {
     "AXEnabled" : 1,
     "AXLayoutDirection" : 0,
-    "AXParent" : "AXUIElement(windowId_native=14283, title=\"/Users/bobko\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
+    "AXParent" : "AXUIElement(windowId_native=14283, title=\"/Users/user\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
     "AXRole" : "AXButton",
     "AXSubrole" : "AXFullScreenButton",
     "AXTitle" : null,
-    "AXTopLevelUIElement" : "AXUIElement(windowId_native=14283, title=\"/Users/bobko\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
-    "AXWindow" : "AXUIElement(windowId_native=14283, title=\"/Users/bobko\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
-    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXChildren, AXHelp, AXPosition, AXRoleDescription"
+    "AXTopLevelUIElement" : "AXUIElement(windowId_native=14283, title=\"/Users/user\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
+    "AXWindow" : "AXUIElement(windowId_native=14283, title=\"/Users/user\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
+    "Tiler.AxIgnored" : "AXFrame, AXSize, AXFocused, AXChildren, AXHelp, AXPosition, AXRoleDescription"
   },
-  "Aero.AXApp" : {
+  "Tiler.AXApp" : {
     "AXExtrasMenuBar" : null,
     "AXFocusedUIElement" : "AXUIElement(windowId_native=14283, title=nil, role=\"AXOutline\", subrole=nil)",
-    "AXFocusedWindow" : "AXUIElement(windowId_native=14283, title=\"/Users/bobko\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
+    "AXFocusedWindow" : "AXUIElement(windowId_native=14283, title=\"/Users/user\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
     "AXFrame" : "<AXValue 0x60000029e800> {value = x:0.000000 y:1169.000000 w:0.000000 h:0.000000 type = kAXValueCGRectType}",
     "AXFrontmost" : 1,
     "AXFunctionRowTopLevelElements" : [
 
     ],
-    "AXMainWindow" : "AXUIElement(windowId_native=14283, title=\"/Users/bobko\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
+    "AXMainWindow" : "AXUIElement(windowId_native=14283, title=\"/Users/user\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
     "AXMenuBar" : "<AXUIElement 0x6000018d0030> {pid=1312}",
     "AXPosition" : "<AXValue 0x600001995bc0> {value = x:0.000000 y:1169.000000 type = kAXValueCGPointType}",
     "AXRole" : "AXApplication",
@@ -89,24 +89,24 @@
     "AXTitle" : "Finder",
     "AXValue" : null,
     "AXWindows" : [
-      "AXUIElement(windowId_native=14283, title=\"/Users/bobko\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
+      "AXUIElement(windowId_native=14283, title=\"/Users/user\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
       "<AXUIElement 0x6000019c2ee0> {pid=1312}"
     ],
-    "Aero.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden"
+    "Tiler.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden"
   },
-  "Aero.App.appBundleId" : "com.apple.finder",
-  "Aero.App.nsApp.activationPolicy" : "regular",
-  "Aero.App.nsApp.execPath" : "file:///System/Library/CoreServices/Finder.app/Contents/MacOS/Finder",
-  "Aero.App.version" : "1732.4.3",
-  "Aero.App.versionShort" : "15.4",
-  "Aero.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
-  "Aero.windowId_native" : 14283,
-  "Aero.AxUiElementWindowType_isDialogHeuristic" : false,
-  "Aero.AxUiElementWindowType" : "window",
-  "Aero.on-window-detected" : [
+  "Tiler.App.appBundleId" : "com.apple.finder",
+  "Tiler.App.nsApp.activationPolicy" : "regular",
+  "Tiler.App.nsApp.execPath" : "file:///System/Library/CoreServices/Finder.app/Contents/MacOS/Finder",
+  "Tiler.App.version" : "1732.4.3",
+  "Tiler.App.versionShort" : "15.4",
+  "Tiler.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
+  "Tiler.windowId_native" : 14283,
+  "Tiler.AxUiElementWindowType_isDialogHeuristic" : false,
+  "Tiler.AxUiElementWindowType" : "window",
+  "Tiler.on-window-detected" : [
 
   ],
-  "Aero.treeNodeParent" : "AppBundle.TilingContainer",
-  "Aero.windowLevel" : "normalWindow",
-  "Aero.workspace" : "F"
+  "Tiler.treeNodeParent" : "AppBundle.TilingContainer",
+  "Tiler.windowLevel" : "normalWindow",
+  "Tiler.workspace" : "F"
 }

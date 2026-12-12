@@ -80,7 +80,7 @@ func parseListWindowsCmdArgs(_ args: StrArrSlice) -> ParsedCmd<ListWindowsCmdArg
 
 func formatParser<Root>(
     _ keyPath: SendableWritableKeyPath<Root, [InterToken<InterVar>]>,
-    for kind: AeroObjKind,
+    for kind: TilerObjKind,
 ) -> SubArgParser<Root, [InterToken<InterVar>]> {
     return ArgParser(keyPath) { input in
         if let arg = input.nonFlagArgOrNil() {
@@ -131,7 +131,7 @@ public enum FormatVar: RawRepresentable, Equatable, CaseIterable, Sendable {
     case monitor(MonitorFormatVar)
 
     // periphery:ignore
-    private var kind: AeroObjKind {
+    private var kind: TilerObjKind {
         switch self {
             case .app: .app
             case .monitor: .monitor
@@ -141,7 +141,7 @@ public enum FormatVar: RawRepresentable, Equatable, CaseIterable, Sendable {
     }
 
     public static var allCases: [FormatVar] {
-        AeroObjKind.allCases.flatMap {
+        TilerObjKind.allCases.flatMap {
             switch $0 {
                 case .app: AppFormatVar.allCases.map(FormatVar.app)
                 case .monitor: MonitorFormatVar.allCases.map(FormatVar.monitor)
@@ -152,7 +152,7 @@ public enum FormatVar: RawRepresentable, Equatable, CaseIterable, Sendable {
     }
 
     public init?(rawValue: String) {
-        let value = AeroObjKind.allCases.map { kind in
+        let value = TilerObjKind.allCases.map { kind in
             switch kind {
                 case .app: AppFormatVar(rawValue: rawValue).map(FormatVar.app)
                 case .monitor: MonitorFormatVar(rawValue: rawValue).map(FormatVar.monitor)
@@ -262,15 +262,15 @@ public enum InterVar: RawRepresentable, Equatable, CaseIterable, Sendable {
     }
 }
 
-public enum AeroObjKind: CaseIterable, Sendable {
+public enum TilerObjKind: CaseIterable, Sendable {
     case window, workspace, app, monitor
 }
 
-public func getAvailableInterVars(for kind: AeroObjKind) -> [String] {
+public func getAvailableInterVars(for kind: TilerObjKind) -> [String] {
     _getAvailableInterVars(for: kind) + PlainInterVar.allCases.map(\.rawValue)
 }
 
-private func _getAvailableInterVars(for kind: AeroObjKind) -> [String] {
+private func _getAvailableInterVars(for kind: TilerObjKind) -> [String] {
     switch kind {
         case .app: FormatVar.AppFormatVar.allCases.map(\.rawValue)
         case .monitor: FormatVar.MonitorFormatVar.allCases.map(\.rawValue)

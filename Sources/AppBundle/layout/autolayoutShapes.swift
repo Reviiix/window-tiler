@@ -2,7 +2,7 @@ import AppKit
 import Common
 
 // ---------- Frame animation patch: autolayout shapes ----------
-// Not part of upstream AeroSpace. Keeps every visible screen in one of Leon's shapes, built straight from the tree just
+// Keeps every visible screen in one of Leon's shapes, built straight from the tree just
 // before each layout pass, so a change re-tiles (and slides) once:
 //   1 window: full screen   2: side by side   3: one big on the left, two stacked on the right
 //   4: one in each corner
@@ -10,13 +10,13 @@ import Common
 // when every screen is full it floats instead.
 // Only runs when the window set of a screen changes. A newly arrived window (opened, dropped from another monitor, or
 // moved here) gets the slot that moves the others least: 2 -> right, 3 -> bottom right, 4 -> bottom left.
-// When windows only go away, the layout AeroSpace collapses to is kept, except two windows left
+// When windows only go away, the layout Window Tiler collapses to is kept, except two windows left
 // stacked are put side by side. Manual changes with the same windows are left alone.
 // Only shown windows count: a background macOS tab (with experimental-native-tabs) or a window on another macOS Space
 // doesn't take a slot.
-// Always on in this build. (It used to depend on a helper program, ~/.config/aerospace/bin/autolayout, which also
+// Always on in this build. (It used to depend on a helper program, ~/.config/window-tiler/bin/autolayout, which also
 // renamed workspaces to label empty screens and pulled windows back after a monitor was unplugged. The renaming
-// fought AeroSpace and is gone; the menu bar numbers the screens itself, and gatherStrandedWindows() does the rest.)
+// fought Window Tiler and is gone; the menu bar numbers the screens itself, and gatherStrandedWindows() does the rest.)
 
 let isAutolayoutOn = !isUnitTest
 
@@ -36,7 +36,7 @@ func applyAutolayoutShapes() {
         let root = workspace.rootTilingContainer
         let windows = root.allInhabitedLeafWindowsRecursive
         let ids = Set(windows.map(\.windowId))
-        // First sight of a screen (AeroSpace just started, or a workspace was renamed): build the shape in tree order.
+        // First sight of a screen (Window Tiler just started, or a workspace was renamed): build the shape in tree order.
         // A screen that's already in shape doesn't move.
         guard let previous = tiledWindowsByWorkspace[workspace.name] else {
             tiledWindowsByWorkspace[workspace.name] = ids
@@ -217,7 +217,7 @@ private func moveOverflowingNewWindows() {
 
 /// The windows in slot order: [top left, bottom left, top right, bottom right] when the screen is in the corners shape,
 /// otherwise depth-first tree order (which is slot order for 1-3 windows).
-/// `ignored` windows (ones that just arrived, which AeroSpace binds next to the focused window) are left out, so they
+/// `ignored` windows (ones that just arrived, which Window Tiler binds next to the focused window) are left out, so they
 /// don't hide the shape the others are in.
 @MainActor
 private func slotOrder(_ root: TilingContainer, ignoring ignored: Set<OpaqueWindowId> = []) -> [Window] {

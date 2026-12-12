@@ -38,7 +38,7 @@ def sh(*cmd, timeout=10):
         return ''
 
 
-def aero(*args):
+def tiler(*args):
     return sh('window-tiler', *args)
 
 
@@ -86,7 +86,7 @@ def screens():
         if line.startswith('screen '):
             p = line.split()
             out.append({'frame': tuple(map(float, p[2:6])), 'visible': tuple(map(float, p[8:12])), 'hz': int(p[13])})
-    out.sort(key=lambda s: (s['frame'][0], s['frame'][1]))  # AeroSpace's monitor order
+    out.sort(key=lambda s: (s['frame'][0], s['frame'][1]))  # Window Tiler's monitor order
     return out
 
 
@@ -101,7 +101,7 @@ def bounds():
 
 def tree():
     res = {}
-    for line in aero('list-windows', '--all', '--format', '%{window-id}|%{monitor-id}|%{window-layout}|%{app-name}').split('\n'):
+    for line in tiler('list-windows', '--all', '--format', '%{window-id}|%{monitor-id}|%{window-layout}|%{app-name}').split('\n'):
         p = line.split('|')
         if len(p) >= 4 and p[0].strip().isdigit():
             res[int(p[0])] = {'mon': int(p[1]) if p[1].strip().isdigit() else 0, 'layout': p[2].strip(), 'app': p[3].strip()}
@@ -134,7 +134,7 @@ def fits(kind, rect, tile):
         return dw >= -2 and dh >= -2
     if kind == 'capped':
         return dw <= 2 and dh <= 2
-    return abs(dw) <= 24 and abs(dh) <= 40  # someone else's app: within what AeroSpace itself calls close enough
+    return abs(dw) <= 24 and abs(dh) <= 40  # someone else's app: within what Window Tiler itself calls close enough
 
 
 class Run:
@@ -256,7 +256,7 @@ class Run:
                 rows[(int(p[1]), p[2])].append((float(p[0]),) + tuple(float(x) for x in p[3:]))
         for (wid, owner), r in rows.items():
             moves = [x for x in r if x[0] >= t0 - 5]
-            if len(moves) < 2 or owner in ('AeroSpace', 'WindowTiler', 'Window Tiler'):
+            if len(moves) < 2 or owner in ('Window Tiler', 'WindowTiler', 'Window Tiler'):
                 continue
             series = ([r[[x[0] for x in r].index(moves[0][0]) - 1]] if r[0][0] < moves[0][0] else []) + moves
             edges = {'L': [x[1] for x in series], 'T': [x[2] for x in series], 'R': [x[1] + x[3] for x in series], 'B': [x[2] + x[4] for x in series]}
@@ -276,7 +276,7 @@ class Run:
             self.motion.append((self.step, label, wid, owner, revs, wobble, max(gaps) if gaps else 0, settle, jump, is_new, len(moves)))
             flags = []
             if label.startswith('native full screen'):
-                # macOS slides every screen to the full-screen Space and back: its animation, not AeroSpace's
+                # macOS slides every screen to the full-screen Space and back: its animation, not Window Tiler's
                 continue
             if not is_new and jump > 0.62:
                 flags.append(f'JUMP {jump:.0%} of the way in one step')
@@ -363,7 +363,7 @@ class Run:
             return
         i = self.rng.choice(ids)
         mon = self.rng.randint(1, len(self.screens))
-        self.act(f'move {i} ({self.mine[i]["kind"]}) to monitor {mon}', lambda: aero('move-node-to-monitor', '--window-id', str(i), str(mon)))
+        self.act(f'move {i} ({self.mine[i]["kind"]}) to monitor {mon}', lambda: tiler('move-node-to-monitor', '--window-id', str(i), str(mon)))
 
     def a_swap(self):
         ids = self.visible_mine()
@@ -371,7 +371,7 @@ class Run:
             return
         i = self.rng.choice(ids)
         d = self.rng.choice(['dfs-next', 'dfs-prev'])
-        self.act(f'swap {i} {d}', lambda: aero('swap', '--window-id', str(i), '--wrap-around', d))
+        self.act(f'swap {i} {d}', lambda: tiler('swap', '--window-id', str(i), '--wrap-around', d))
 
     def a_move_dir(self):
         ids = self.visible_mine()
@@ -379,14 +379,14 @@ class Run:
             return
         i = self.rng.choice(ids)
         d = self.rng.choice(['left', 'right', 'up', 'down'])
-        self.act(f'move {i} {d}', lambda: aero('move', '--window-id', str(i), d))
+        self.act(f'move {i} {d}', lambda: tiler('move', '--window-id', str(i), d))
 
     def a_focus(self):
         ids = self.visible_mine()
         if not ids:
             return
         i = self.rng.choice(ids)
-        self.act(f'focus {i}', lambda: aero('focus', '--window-id', str(i)), track_ms=900)
+        self.act(f'focus {i}', lambda: tiler('focus', '--window-id', str(i)), track_ms=900)
 
     def a_minimise(self):
         ids = [i for i in self.visible_mine() if self.mine[i]['kind'] != 'tabs']

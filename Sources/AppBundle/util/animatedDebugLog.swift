@@ -13,7 +13,7 @@ private let animatedLogFile: FileHandle? = {
     else { return nil }
     return file
 }()
-private let animatedLogQueue = DispatchQueue(label: "aerospace.animated.log")
+private let animatedLogQueue = DispatchQueue(label: "window-tiler.animated.log")
 /// Only on the log queue. After a write that failed (a full disk), nothing more is written.
 private nonisolated(unsafe) var hasAnimatedLogFailed = false
 let isAnimatedLogOn = animatedLogFile != nil
@@ -23,7 +23,7 @@ func logAnimated(_ message: @autoclosure () -> String) {
     guard let file = animatedLogFile else { return }
     let time = Date().timeIntervalSince1970
     let line = String(format: "%.3f ", time.truncatingRemainder(dividingBy: 100_000)) + message() + "\n"
-    // (The older write(_:) raises an Objective-C exception on failure, which would take AeroSpace down with it.)
+    // (The older write(_:) raises an Objective-C exception on failure, which would take Window Tiler down with it.)
     animatedLogQueue.async {
         if hasAnimatedLogFailed { return }
         do { try file.write(contentsOf: Data(line.utf8)) } catch { hasAnimatedLogFailed = true }

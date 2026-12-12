@@ -48,8 +48,8 @@ struct ParseEnvVariablesTest {
             """,
         ).strErrors
         assertEquals(errors, [
-            "[ERROR] exec.env-vars.BAR: Env variable 'FOO' isn't presented in AeroSpace.app env vars, or not available for interpolation (because it's mutated)",
-            "[ERROR] exec.env-vars.FOO: Env variable 'BAR' isn't presented in AeroSpace.app env vars, or not available for interpolation (because it's mutated)",
+            "[ERROR] exec.env-vars.BAR: Env variable 'FOO' isn't presented in Window Tiler.app env vars, or not available for interpolation (because it's mutated)",
+            "[ERROR] exec.env-vars.FOO: Env variable 'BAR' isn't presented in Window Tiler.app env vars, or not available for interpolation (because it's mutated)",
         ])
     }
 
