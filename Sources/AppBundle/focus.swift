@@ -13,7 +13,7 @@ extension LiveFocus {
 
 /// This object should be only passed around but never memorized
 /// Alternative name: ResolvedFocus
-struct LiveFocus: AeroAny, Equatable {
+struct LiveFocus: TilerAny, Equatable {
     let windowOrNil: Window?
     var workspace: Workspace
 
@@ -30,7 +30,7 @@ struct LiveFocus: AeroAny, Equatable {
 /// It's safe to keep a hard reference to this object.
 /// Unlike in LiveFocus, information inside FrozenFocus isn't guaranteed to be self-consistent.
 /// window - workspace - monitor relation could change since the moment object was created
-private struct FrozenFocus: AeroAny, Equatable, Sendable {
+private struct FrozenFocus: TilerAny, Equatable, Sendable {
     let windowId: OpaqueWindowId?
     let workspaceName: String
     // monitorId is not part of the focus. We keep it here only for 'on-focused-monitor-changed' to work
@@ -56,8 +56,8 @@ private struct FrozenFocus: AeroAny, Equatable, Sendable {
 
 /// Global focus.
 /// Commands must be cautious about accessing this property directly. There are legitimate cases.
-/// But, in general, commands must firstly check --window-id, --workspace, AEROSPACE_WINDOW_ID env and
-/// AEROSPACE_WORKSPACE env before accessing the global focus.
+/// But, in general, commands must firstly check --window-id, --workspace, WINDOW_TILER_WINDOW_ID env and
+/// WINDOW_TILER_WORKSPACE env before accessing the global focus.
 @MainActor var globalFocus: LiveFocus { _focus.live }
 
 @MainActor func setFocus(to newFocus: LiveFocus) -> Bool {
@@ -178,15 +178,15 @@ extension Workspace {
         process.executableURL = URL(filePath: exec)
         process.arguments = Array(config.execOnWorkspaceChange.dropFirst())
         var environment = config.execConfig.envVariables
-        environment[AEROSPACE_FOCUSED_WORKSPACE] = newWorkspace
-        environment[AEROSPACE_PREV_WORKSPACE] = oldWorkspace
+        environment[WINDOW_TILER_FOCUSED_WORKSPACE] = newWorkspace
+        environment[WINDOW_TILER_PREV_WORKSPACE] = oldWorkspace
         switch focus.asLeaf {
             case .emptyWorkspace(let w):
-                environment[AEROSPACE_WORKSPACE] = w.name
-                environment[AEROSPACE_WINDOW_ID] = nil
+                environment[WINDOW_TILER_WORKSPACE] = w.name
+                environment[WINDOW_TILER_WINDOW_ID] = nil
             case .window(let w):
-                environment[AEROSPACE_WORKSPACE] = nil
-                environment[AEROSPACE_WINDOW_ID] = w.windowId.description
+                environment[WINDOW_TILER_WORKSPACE] = nil
+                environment[WINDOW_TILER_WINDOW_ID] = w.windowId.description
         }
         process.environment = environment
         _ = Result { try process.run() }

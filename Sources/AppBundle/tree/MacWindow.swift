@@ -93,6 +93,7 @@ final class MacWindow: Window {
         }
         showClosingStandIn(for: self) // frame animation patch
         macApp.forgetClosedWindow(windowId) // frame animation patch
+        MacApp.closedTabsHeld[windowId] = nil // frame animation patch
         autolayoutWindowClosed(windowId) // frame animation patch
         if !skipClosedWindowsCache { cacheClosedWindowIfNeeded() }
         let parent = unbindFromParent().parent
@@ -105,10 +106,9 @@ final class MacWindow: Window {
                 case .tilingContainer, .floatingWindowsContainer, .macosHiddenAppsWindowsContainer, .macosFullscreenWindowsContainer:
                     let deadWindowFocus = deadWindowWorkspace.toLiveFocus()
                     _ = setFocus(to: deadWindowFocus)
-                    // Guard against "Apple Reminders popup" bug: https://github.com/nikitabobko/AeroSpace/issues/201
+                    // Guard against "Apple Reminders popup" bug.
                     if focus.windowOrNil?.app.pid != app.pid {
                         // Force focus to fix macOS annoyance with focused apps without windows.
-                        //   https://github.com/nikitabobko/AeroSpace/issues/65
                         deadWindowFocus.windowOrNil?.nativeFocus()
                     }
                 case .macosPopupWindowsContainer, // Don't switch back on popup destruction
@@ -166,12 +166,12 @@ final class MacWindow: Window {
         switch corner {
             case .bottomLeftCorner:
                 guard let s = try await getAxSize(.cancellable) else { fallthrough }
-                // Zoom will jump off if you do one pixel offset https://github.com/nikitabobko/AeroSpace/issues/527
+                // Zoom will jump off if you do one pixel offset
                 // todo this ad hoc won't be necessary once I implement optimization suggested by Zalim
                 let onePixelOffset = macApp.appId == .zoom ? .zero : Point(x: 1, y: -1)
                 p = nodeMonitorInfo.visibleRect.bottomLeftCorner + onePixelOffset + Point(x: -s.width, y: 0)
             case .bottomRightCorner:
-                // Zoom will jump off if you do one pixel offset https://github.com/nikitabobko/AeroSpace/issues/527
+                // Zoom will jump off if you do one pixel offset
                 // todo this ad hoc won't be necessary once I implement optimization suggested by Zalim
                 let onePixelOffset = macApp.appId == .zoom ? .zero : Point(x: 1, y: 1)
                 p = nodeMonitorInfo.visibleRect.bottomRightCorner - onePixelOffset
@@ -179,8 +179,10 @@ final class MacWindow: Window {
         setAxFrame(p, nil)
     }
 
+    /// `evenIfTiled`: frame animation patch. A tiled window is put back by the next layout, unless there won't be one
+    /// (Window Tiler is being disabled): then it's put back in the tile it last had here.
     @MainActor
-    func unhideFromCorner() {
+    func unhideFromCorner(evenIfTiled: Bool = false) {
         guard let prevUnhiddenProportionalPositionInsideWorkspaceRect else { return }
         guard let nodeWorkspace else { return } // hiding only makes sense for workspace windows
         guard let parent else { return }
@@ -193,13 +195,14 @@ final class MacWindow: Window {
                 var newX = workspaceRect.topLeftX + workspaceRect.width * prevUnhiddenProportionalPositionInsideWorkspaceRect.x
                 var newY = workspaceRect.topLeftY + workspaceRect.height * prevUnhiddenProportionalPositionInsideWorkspaceRect.y
                 // todo we probably should replace lastFloatingSize with proper floating window sizing
-                // https://github.com/nikitabobko/AeroSpace/issues/1519
                 let windowWidth = lastFloatingSize?.width ?? 0
                 let windowHeight = lastFloatingSize?.height ?? 0
                 newX = newX.coerce(in: workspaceRect.minX ... max(workspaceRect.minX, workspaceRect.maxX - windowWidth))
                 newY = newY.coerce(in: workspaceRect.minY ... max(workspaceRect.minY, workspaceRect.maxY - windowHeight))
 
                 setAxFrame(Point(x: newX, y: newY), nil)
+            case .tiling where evenIfTiled:
+                if let tile = lastAppliedLayoutPhysicalRect { setAxFrame(tile.topLeftCorner, tile.size) }
             case .macosNativeFullscreenWindow, .macosNativeHiddenAppWindow, .macosNativeMinimizedWindow,
                  .macosPopupWindow, .tiling, .rootTilingContainer, .shimContainerRelation: break
         }
@@ -310,7 +313,7 @@ extension WindowDetectedCallback {
     func matches(_ window: Window) async -> Bool {
         switch self.matcher {
             case .legacy(let matcher):
-                if let startupMatcher = matcher.duringAeroSpaceStartup, startupMatcher != isStartup {
+                if let startupMatcher = matcher.duringWindowTilerStartup, startupMatcher != isStartup {
                     return false
                 }
                 if let regex = matcher.windowTitleRegexSubstring, (try? await window.getTitle(.nonCancellable))?.contains(caseInsensitiveRegex: regex) != true {

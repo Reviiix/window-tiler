@@ -9,11 +9,11 @@
     "AXTitle" : null,
     "AXTopLevelUIElement" : "AXUIElement(windowId_native=2942, title=\"REDACTED\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
     "AXWindow" : "AXUIElement(windowId_native=2942, title=\"REDACTED\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
-    "Aero.AxFailed" : "get.AXTitle",
-    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription, AXEdited"
+    "Tiler.AxFailed" : "get.AXTitle",
+    "Tiler.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription, AXEdited"
   },
   "AXDefaultButton" : null,
-  "AXDocument" : "file:///Users/bobko/REDACTED/REDACTED.mkv",
+  "AXDocument" : "file:///Users/user/REDACTED/REDACTED.mkv",
   "AXFocused" : 1,
   "AXFrame" : "<AXValue 0x97812b3c0> {value = x:0.000000 y:145.000000 w:1800.000000 h:1024.000000 type = kAXValueCGRectType}",
   "AXFullScreen" : 0,
@@ -29,8 +29,8 @@
     "AXTitle" : null,
     "AXTopLevelUIElement" : "AXUIElement(windowId_native=2942, title=\"REDACTED\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
     "AXWindow" : "AXUIElement(windowId_native=2942, title=\"REDACTED\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
-    "Aero.AxFailed" : "get.AXTitle",
-    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription"
+    "Tiler.AxFailed" : "get.AXTitle",
+    "Tiler.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription"
   },
   "AXMinimized" : 0,
   "AXModal" : 0,
@@ -54,10 +54,10 @@
     "AXTitle" : null,
     "AXTopLevelUIElement" : "AXUIElement(windowId_native=2942, title=\"REDACTED\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
     "AXWindow" : "AXUIElement(windowId_native=2942, title=\"REDACTED\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
-    "Aero.AxFailed" : "get.AXTitle",
-    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXChildren, AXHelp, AXPosition, AXRoleDescription"
+    "Tiler.AxFailed" : "get.AXTitle",
+    "Tiler.AxIgnored" : "AXFrame, AXSize, AXFocused, AXChildren, AXHelp, AXPosition, AXRoleDescription"
   },
-  "Aero.AXApp" : {
+  "Tiler.AXApp" : {
     "AXExtrasMenuBar" : "<AXUIElement 0x97809e580> {pid=86771}",
     "AXFocusedUIElement" : "AXUIElement(windowId_native=2942, title=\"REDACTED\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
     "AXFocusedWindow" : "AXUIElement(windowId_native=2942, title=\"REDACTED\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
@@ -75,28 +75,28 @@
     "AXWindows" : [
       "AXUIElement(windowId_native=2942, title=\"REDACTED\", role=\"AXWindow\", subrole=\"AXStandardWindow\")"
     ],
-    "Aero.AxFailed" : "isWritable.AXFunctionRowTopLevelElements, get.AXFrame, isWritable.AXFrame, isWritable.AXExtrasMenuBar, get.AXSize, isWritable.AXSize, get.AXPosition, isWritable.AXPosition",
-    "Aero.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden",
-    "Aero.AxWritable" : "AXFrontmost"
+    "Tiler.AxFailed" : "isWritable.AXFunctionRowTopLevelElements, get.AXFrame, isWritable.AXFrame, isWritable.AXExtrasMenuBar, get.AXSize, isWritable.AXSize, get.AXPosition, isWritable.AXPosition",
+    "Tiler.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden",
+    "Tiler.AxWritable" : "AXFrontmost"
   },
-  "Aero.App.appBundleId" : "org.videolan.vlc",
-  "Aero.App.nsApp.activationPolicy" : "regular",
-  "Aero.App.nsApp.appBundlePath" : "file:///Applications/VLC.app/",
-  "Aero.App.nsApp.execPath" : "file:///Applications/VLC.app/Contents/MacOS/VLC",
-  "Aero.App.pid" : 86771,
-  "Aero.App.version" : "3.0.21",
-  "Aero.App.versionShort" : "3.0.21",
-  "Aero.AxFailed" : "isWritable.AXFrame, get.AXGrowArea, isWritable.AXActivationPoint, get.AXFullScreenButton, get.AXDefaultButton, get.AXCancelButton, get.AXToolbarButton",
-  "Aero.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
-  "Aero.AxUiElementWindowType" : "dialog",
-  "Aero.AxUiElementWindowType_isDialogHeuristic" : true,
-  "Aero.AxWritable" : "AXPosition, AXSections, AXMain, AXMinimized, AXSize",
-  "Aero.windowId_native" : 2942,
-  "Aero.macOS.version" : "Version 26.1 (Build 25B78)",
-  "Aero.on-window-detected" : [
+  "Tiler.App.appBundleId" : "org.videolan.vlc",
+  "Tiler.App.nsApp.activationPolicy" : "regular",
+  "Tiler.App.nsApp.appBundlePath" : "file:///Applications/VLC.app/",
+  "Tiler.App.nsApp.execPath" : "file:///Applications/VLC.app/Contents/MacOS/VLC",
+  "Tiler.App.pid" : 86771,
+  "Tiler.App.version" : "3.0.21",
+  "Tiler.App.versionShort" : "3.0.21",
+  "Tiler.AxFailed" : "isWritable.AXFrame, get.AXGrowArea, isWritable.AXActivationPoint, get.AXFullScreenButton, get.AXDefaultButton, get.AXCancelButton, get.AXToolbarButton",
+  "Tiler.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
+  "Tiler.AxUiElementWindowType" : "dialog",
+  "Tiler.AxUiElementWindowType_isDialogHeuristic" : true,
+  "Tiler.AxWritable" : "AXPosition, AXSections, AXMain, AXMinimized, AXSize",
+  "Tiler.windowId_native" : 2942,
+  "Tiler.macOS.version" : "Version 26.1 (Build 25B78)",
+  "Tiler.on-window-detected" : [
 
   ],
-  "Aero.treeNodeParent" : "Optional(AppBundle.Workspace)",
-  "Aero.windowLevel" : "normalWindow",
-  "Aero.workspace" : "F"
+  "Tiler.treeNodeParent" : "Optional(AppBundle.Workspace)",
+  "Tiler.windowLevel" : "normalWindow",
+  "Tiler.workspace" : "F"
 }

@@ -10,7 +10,7 @@
     "AXTitle" : null,
     "AXTopLevelUIElement" : "AXUIElement(windowId_native=5005, title=\"Inbox – REDACTED – Primary · 64 messages\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
     "AXWindow" : "AXUIElement(windowId_native=5005, title=\"Inbox – REDACTED – Primary · 64 messages\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
-    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription, AXEdited"
+    "Tiler.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription, AXEdited"
   },
   "AXDefaultButton" : {
     "AXEnabled" : 1,
@@ -21,7 +21,7 @@
     "AXTitle" : "Try Categories",
     "AXTopLevelUIElement" : "AXUIElement(windowId_native=5005, title=\"Inbox – REDACTED – Primary · 64 messages\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
     "AXWindow" : "AXUIElement(windowId_native=5005, title=\"Inbox – REDACTED – Primary · 64 messages\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
-    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription"
+    "Tiler.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription"
   },
   "AXDocument" : null,
   "AXFocused" : 0,
@@ -36,7 +36,7 @@
     "AXTitle" : null,
     "AXTopLevelUIElement" : "AXUIElement(windowId_native=5005, title=\"Inbox – REDACTED – Primary · 64 messages\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
     "AXWindow" : "AXUIElement(windowId_native=5005, title=\"Inbox – REDACTED – Primary · 64 messages\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
-    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXChildren, AXHelp, AXPosition, AXRoleDescription"
+    "Tiler.AxIgnored" : "AXFrame, AXSize, AXFocused, AXChildren, AXHelp, AXPosition, AXRoleDescription"
   },
   "AXGrowArea" : null,
   "AXIdentifier" : "Mail.messageViewer.window.1",
@@ -50,7 +50,7 @@
     "AXTitle" : null,
     "AXTopLevelUIElement" : "AXUIElement(windowId_native=5005, title=\"Inbox – REDACTED – Primary · 64 messages\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
     "AXWindow" : "AXUIElement(windowId_native=5005, title=\"Inbox – REDACTED – Primary · 64 messages\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
-    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription"
+    "Tiler.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription"
   },
   "AXMinimized" : 0,
   "AXModal" : 0,
@@ -81,9 +81,9 @@
     "AXTitle" : null,
     "AXTopLevelUIElement" : "AXUIElement(windowId_native=5005, title=\"Inbox – REDACTED – Primary · 64 messages\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
     "AXWindow" : "AXUIElement(windowId_native=5005, title=\"Inbox – REDACTED – Primary · 64 messages\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
-    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXChildren, AXHelp, AXPosition, AXRoleDescription"
+    "Tiler.AxIgnored" : "AXFrame, AXSize, AXFocused, AXChildren, AXHelp, AXPosition, AXRoleDescription"
   },
-  "Aero.AXApp" : {
+  "Tiler.AXApp" : {
     "AXExtrasMenuBar" : null,
     "AXFocusedUIElement" : "AXUIElement(windowId_native=5005, title=nil, role=\"AXTable\", subrole=nil)",
     "AXFocusedWindow" : "AXUIElement(windowId_native=5005, title=\"Inbox – REDACTED – Primary · 64 messages\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
@@ -101,22 +101,22 @@
     "AXWindows" : [
       "AXUIElement(windowId_native=5005, title=\"Inbox – REDACTED – Primary · 64 messages\", role=\"AXWindow\", subrole=\"AXStandardWindow\")"
     ],
-    "Aero.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden"
+    "Tiler.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden"
   },
-  "Aero.App.appBundleId" : "com.apple.mail",
-  "Aero.App.nsApp.activationPolicy" : "regular",
-  "Aero.App.nsApp.execPath" : "file:///System/Applications/Mail.app/Contents/MacOS/Mail",
-  "Aero.App.version" : "3826.600.51.1.1",
-  "Aero.App.versionShort" : "16.0",
-  "Aero.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
-  "Aero.windowId_native" : 5005,
-  "Aero.AxUiElementWindowType_isDialogHeuristic" : false,
-  "Aero.AxUiElementWindowType" : "window",
-  "Aero.macOS.version" : "Version 15.5 (Build 24F74)",
-  "Aero.on-window-detected" : [
+  "Tiler.App.appBundleId" : "com.apple.mail",
+  "Tiler.App.nsApp.activationPolicy" : "regular",
+  "Tiler.App.nsApp.execPath" : "file:///System/Applications/Mail.app/Contents/MacOS/Mail",
+  "Tiler.App.version" : "3826.600.51.1.1",
+  "Tiler.App.versionShort" : "16.0",
+  "Tiler.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
+  "Tiler.windowId_native" : 5005,
+  "Tiler.AxUiElementWindowType_isDialogHeuristic" : false,
+  "Tiler.AxUiElementWindowType" : "window",
+  "Tiler.macOS.version" : "Version 15.5 (Build 24F74)",
+  "Tiler.on-window-detected" : [
 
   ],
-  "Aero.treeNodeParent" : "Optional(AppBundle.TilingContainer)",
-  "Aero.windowLevel" : "normalWindow",
-  "Aero.workspace" : "M"
+  "Tiler.treeNodeParent" : "Optional(AppBundle.TilingContainer)",
+  "Tiler.windowLevel" : "normalWindow",
+  "Tiler.workspace" : "M"
 }

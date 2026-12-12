@@ -28,7 +28,7 @@ let targetMacosVersion: Int = env["SWIFTPM_MACOS_MIN_DEPLOYMENT_TARGET"].flatMap
     ?? ProcessInfo.processInfo.operatingSystemVersion.majorVersion
 
 let package = Package(
-    name: "AeroSpacePackage",
+    name: "WindowTilerPackage",
     // Runtime support for parameterized protocol types is only available in macOS 13.0.0 or newer
     // And it specifies deploymentTarget for CLI
     platforms: [.macOS("\(targetMacosVersion).0")],
@@ -36,7 +36,7 @@ let package = Package(
     products: [
         .executable(name: "window-tiler", targets: ["Cli"]),
         // Don't use this build for release, use xcode instead
-        .executable(name: "AeroSpaceApp", targets: ["AeroSpaceApp"]),
+        .executable(name: "WindowTilerApp", targets: ["WindowTilerApp"]),
         // We only need to expose this as a product for xcode
         .library(name: "AppBundle", targets: ["AppBundle"]),
     ],
@@ -83,7 +83,7 @@ let package = Package(
             swiftSettings: swiftSettings,
         ),
         .executableTarget(
-            name: "AeroSpaceApp",
+            name: "WindowTilerApp",
             dependencies: [
                 .target(name: "AppBundle"),
                 .target(name: "Macros"),

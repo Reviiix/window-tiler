@@ -156,7 +156,7 @@ extension Point {
 }
 
 /// Called on mouse up, before currentlyManipulatedWithMouseWindowId is cleared. Returns whether a window was moved.
-/// Moves the dragged window to the monitor under the mouse. The window counts as dragged if AeroSpace saw it being moved
+/// Moves the dragged window to the monitor under the mouse. The window counts as dragged if Window Tiler saw it being moved
 /// with the mouse, or else (an app that reports its moves late, like Claude or Unity, or a quick drag) if it's the
 /// focused window and the window server has it at its tile's size but shifted from it. The mouse decides the monitor,
 /// not the window's frame, which lags behind the mouse on a quick drag.

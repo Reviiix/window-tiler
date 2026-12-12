@@ -1,0 +1,48 @@
+= window-tiler-eval(1)
+include::util/man-attributes.adoc[]
+:manname: window-tiler-eval
+// tag::purpose[]
+:manpurpose: Send multiple commands to Window Tiler at once
+// end::purpose[]
+
+// =========================================================== Synopsis
+== Synopsis
+[verse]
+// tag::synopsis[]
+window-tiler eval [-h|--help] [--stdin] [--] <window-tiler-shell-expr>
+
+// end::synopsis[]
+
+// =========================================================== Description
+== Description
+
+// tag::body[]
+{manpurpose}
+
+// todo: improve documentation. E.g. eval is more performant then sending multiple commands via CLI
+
+// =========================================================== Options
+include::./util/conditional-options-header.adoc[]
+
+-h, --help:: Print help
+
+--stdin::
+Capture CLIs stdin and forward it to `<window-tiler-shell-expr>`.
+If not supplied, stdin is ignored.
+
+// =========================================================== Arguments
+include::./util/conditional-arguments-header.adoc[]
+
+<window-tiler-shell-expr>:: This argument is Window Tiler's shell expression.
+See link:guide.html#shell for more info.
+
+// =========================================================== Examples
+include::util/conditional-examples-header.adoc[]
+
+* Cycle between workspaces a, b, and c: +
+`window-tiler eval 'echo a b c | workspace --wrap-around --stdin next'`
+
+// end::body[]
+
+// =========================================================== Footer
+include::util/man-footer.adoc[]

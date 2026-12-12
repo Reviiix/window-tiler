@@ -1,5 +1,5 @@
 {
-  "Aero.AXApp" : {
+  "Tiler.AXApp" : {
     "AXExtrasMenuBar" : "<AXUIElement 0x600003383ed0> {pid=562}",
     "AXFocusedUIElement" : "AXUIElement(windowId_native=385, title=nil, role=\"AXGroup\", subrole=\"AXHostingView\")",
     "AXFocusedWindow" : "AXUIElement(windowId_native=385, title=nil, role=\"AXWindow\", subrole=\"AXSystemDialog\")",
@@ -17,20 +17,20 @@
     "AXWindows" : [
 
     ],
-    "Aero.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden"
+    "Tiler.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden"
   },
-  "Aero.App.appBundleId" : "com.apple.controlcenter",
-  "Aero.App.nsApp.activationPolicy" : "accessory",
-  "Aero.App.nsApp.execPath" : "file:///System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
-  "Aero.App.version" : "1",
-  "Aero.App.versionShort" : "1.0",
-  "Aero.AxUiElementWindowType" : "popup",
-  "Aero.AxUiElementWindowType_isDialogHeuristic" : true,
-  "Aero.windowId_native" : 15,
-  "Aero.macOS.version" : "Version 15.5 (Build 24F74)",
-  "Aero.on-window-detected" : [
+  "Tiler.App.appBundleId" : "com.apple.controlcenter",
+  "Tiler.App.nsApp.activationPolicy" : "accessory",
+  "Tiler.App.nsApp.execPath" : "file:///System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
+  "Tiler.App.version" : "1",
+  "Tiler.App.versionShort" : "1.0",
+  "Tiler.AxUiElementWindowType" : "popup",
+  "Tiler.AxUiElementWindowType_isDialogHeuristic" : true,
+  "Tiler.windowId_native" : 15,
+  "Tiler.macOS.version" : "Version 15.5 (Build 24F74)",
+  "Tiler.on-window-detected" : [
 
   ],
-  "Aero.treeNodeParent" : "Optional(AppBundle.TilingContainer)",
-  "Aero.workspace" : "F"
+  "Tiler.treeNodeParent" : "Optional(AppBundle.TilingContainer)",
+  "Tiler.workspace" : "F"
 }

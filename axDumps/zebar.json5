@@ -26,7 +26,7 @@
   "AXTitleUIElement" : null,
   "AXToolbarButton" : null,
   "AXZoomButton" : null,
-  "Aero.AXApp" : {
+  "Tiler.AXApp" : {
     "AXExtrasMenuBar" : "<AXUIElement 0x7a6601b30> {pid=5114}",
     "AXFocusedUIElement" : "<AXUIElement 0x7a6601b30> {pid=5122}",
     "AXFocusedWindow" : "AXUIElement(windowId_native=10742, title=\"Zebar - glzr-io.starter / vanilla\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
@@ -45,25 +45,25 @@
       "AXUIElement(windowId_native=10742, title=\"Zebar - glzr-io.starter / vanilla\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
       "AXUIElement(windowId_native=10743, title=\"Zebar - glzr-io.starter / vanilla\", role=\"AXWindow\", subrole=\"AXStandardWindow\")"
     ],
-    "Aero.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden"
+    "Tiler.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden"
   },
-  "Aero.App.appBundleId" : "com.glzr.zebar",
-  "Aero.App.nsApp.activationPolicy" : "accessory",
-  "Aero.App.nsApp.execPath" : "file:///Applications/Zebar.app/Contents/MacOS/zebar",
-  "Aero.App.version" : "20250618.170017",
-  "Aero.App.versionShort" : "3.1.1",
-  "Aero.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
-  "Aero.AxUiElementWindowType" : "popup",
-  "Aero.AxUiElementWindowType_isDialogHeuristic" : true,
-  "Aero.windowId_native" : 10742,
-  "Aero.macOS.version" : "Version 26.0 (Build 25A354)",
-  "Aero.on-window-detected" : [
+  "Tiler.App.appBundleId" : "com.glzr.zebar",
+  "Tiler.App.nsApp.activationPolicy" : "accessory",
+  "Tiler.App.nsApp.execPath" : "file:///Applications/Zebar.app/Contents/MacOS/zebar",
+  "Tiler.App.version" : "20250618.170017",
+  "Tiler.App.versionShort" : "3.1.1",
+  "Tiler.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
+  "Tiler.AxUiElementWindowType" : "popup",
+  "Tiler.AxUiElementWindowType_isDialogHeuristic" : true,
+  "Tiler.windowId_native" : 10742,
+  "Tiler.macOS.version" : "Version 26.0 (Build 25A354)",
+  "Tiler.on-window-detected" : [
     {
       "commands" : "layout tiling",
       "matcher" : ""
     }
   ],
-  "Aero.treeNodeParent" : "Optional(AppBundle.TilingContainer)",
-  "Aero.windowLevel" : "normalWindow",
-  "Aero.workspace" : "1"
+  "Tiler.treeNodeParent" : "Optional(AppBundle.TilingContainer)",
+  "Tiler.windowLevel" : "normalWindow",
+  "Tiler.workspace" : "1"
 }

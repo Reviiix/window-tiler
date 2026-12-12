@@ -46,6 +46,7 @@ func runHeavyCompleteRefreshSession(
             gcMonitors()
 
             updateTrayText()
+            scheduleDockBadgeUpdate() // frame animation patch
             SecureInputPanel.shared.refresh()
             try await normalizeLayoutReason()
             updateFocusCache(nativeFocused) // frame animation patch: a window that just left the minimised ones can be focused now
@@ -90,6 +91,7 @@ func runLightSession<T>(
         let focusAfter = globalFocus.windowOrNil
 
         updateTrayText()
+        scheduleDockBadgeUpdate() // frame animation patch
         SecureInputPanel.shared.refresh()
         if !event.isFocusFollowsMouse { try await layoutWorkspaces() }
         if syncsFocus && focusBefore != focusAfter {
@@ -144,6 +146,7 @@ private func refresh() async throws {
     }
     for window in MacWindow.allWindows {
         if !aliveWindowIds.contains(window.windowId) && !timedOutApps.contains(window.macApp) {
+            if window.macApp.holdsClosedTab(window) { continue } // frame animation patch
             window.lifeStatus = .dead
             window.garbageCollect(skipClosedWindowsCache: false)
         }
@@ -173,7 +176,7 @@ func refreshObs(_: AXObserver, _: AXUIElement, notif: CFString, _: UnsafeMutable
             if (try? await runLightSession(.ax(notif), token) { try await app.refreshWindowsNow() }) != nil { return }
         }
         // Frame animation patch: and a window that's minimised or brought back. Focus is left to macOS here: when a
-        // window is minimised it picks the app's next window itself, and AeroSpace raising another would fight it.
+        // window is minimised it picks the app's next window itself, and Window Tiler raising another would fight it.
         if notif == kAXWindowMiniaturizedNotification as String || notif == kAXWindowDeminiaturizedNotification as String,
            let pid, let app = MacApp.allAppsMap[pid], let token: RunSessionGuard = .isServerEnabled
         {

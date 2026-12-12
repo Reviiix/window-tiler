@@ -2,7 +2,7 @@ import AppKit
 import Common
 
 // ---------- Frame animation patch: closing stand-in ----------
-// Not part of upstream AeroSpace. An app removes a closed window at once, before AeroSpace hears of it, so the window
+// An app removes a closed window at once, before Window Tiler hears of it, so the window
 // itself can't be animated. Instead a dark rounded shape is drawn where the window was and shrinks to the screen edge
 // its tile is on (the reverse of a new window growing in), fading out while the other windows slide into the space.
 

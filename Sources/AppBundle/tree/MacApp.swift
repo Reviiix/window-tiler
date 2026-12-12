@@ -25,7 +25,7 @@ final class MacApp: AbstractApp {
     /*conforms*/ var execPath: String? { nsApp.executableURL?.path }
     /*conforms*/ var bundlePath: String? { nsApp.bundleURL?.path }
 
-    // todo think if it's possible to integrate this global mutable state to https://github.com/nikitabobko/AeroSpace/issues/1215
+    // todo think if it's possible to integrate this global mutable state into the app object
     //      and make deinitialization automatic in deinit
     @MainActor static var allAppsMap: [pid_t: MacApp] = [:]
     @MainActor private static var wipPids: [pid_t: AwaitableOneTimeBroadcastLatch] = [:]
@@ -156,7 +156,7 @@ final class MacApp: AbstractApp {
         MacApp.focusJob?.cancel()
         // Performance optimization. If possible avoid doing AX requests
         // (important for apps which are slow at responding even such basic AX requests. E.g. Godot)
-        // Beware of the macOS bug: https://github.com/nikitabobko/AeroSpace/issues/101
+        // Beware of the macOS bug.
         if (!NSScreen.screensHaveSeparateSpaces || globalUnsortedMonitorInfos.count == 1) &&
             (lastFocusedNativeWindowOpaqueId == windowId || windowsCount == 1)
         {
@@ -437,10 +437,10 @@ final class MacApp: AbstractApp {
                 }
 
                 // Frame animation patch: some apps (Fork, for example) hide a window when it's closed instead of
-                // destroying it, so its AX element never dies and AeroSpace keeps an empty tile for it forever. Treat a
+                // destroying it, so its AX element never dies and Window Tiler keeps an empty tile for it forever. Treat a
                 // window as closed when its app no longer lists it, it isn't on screen although it's on the Space being
                 // shown (so not a window left behind while an app is in macOS full screen on its own Space), and it
-                // isn't minimised or in native fullscreen (windows AeroSpace hides in a corner are still listed and on
+                // isn't minimised or in native fullscreen (windows Window Tiler hides in a corner are still listed and on
                 // screen).
                 if didListAxWindows && !experimentalNativeTabs && !nsApp.isHidden {
                     let unlisted = aliveOrInvisible.keys.filter { !aliveWindowIds.contains($0) }
@@ -510,6 +510,7 @@ final class MacApp: AbstractApp {
         ) else { return }
         try await applyWindowStatuses(statuses)
         for window in MacWindow.allWindows where window.macApp === self && statuses[window.windowId] == nil {
+            if holdsClosedTab(window) { continue }
             setFrameJobs.removeValue(forKey: window.windowId)?.cancel()
             window.lifeStatus = .dead
             window.garbageCollect(skipClosedWindowsCache: false)
@@ -572,6 +573,22 @@ final class MacApp: AbstractApp {
         // full size. Cut down to a strip to grow from, they'd change shape twice; they slide and resize from where
         // they are instead.
         let isAppJustLaunched = nsApp.launchDate.map { Date().timeIntervalSince($0) < 4 } ?? false
+        // A tab that came forward in place of one that closed before the app listed it (closedTabsHeld): it takes
+        // the held tab's tile, as a tab sent to the back hands its tile on.
+        if !Self.closedTabsHeld.isEmpty {
+            var succeeded: Set<OpaqueWindowId> = []
+            for window in arrived {
+                guard let native = nativeWindowId(of: window.windowId),
+                      let heldId = Self.closedTabsHeld.first(where: { $0.value.successor == native })?.key,
+                      let held = MacWindow.allWindowsMap[heldId]
+                else { continue }
+                Self.closedTabsHeld[heldId] = nil
+                logAnimated("tab hand-over after close: window=\(window.windowId) for closed \(heldId)")
+                takeTile(of: held, for: window, now)
+                succeeded.insert(window.windowId)
+            }
+            arrived.removeAll { succeeded.contains($0.windowId) }
+        }
         if !isMouseDragJustOver, !isAppJustLaunched {
             for window in arrived where !seenBefore.contains(window.windowId) { windowsToGrowIn.insert(window.windowId) }
         }
@@ -615,6 +632,60 @@ final class MacApp: AbstractApp {
     }
 
     @MainActor private var recentlyArrivedWindows: [OpaqueWindowId: CFAbsoluteTime] = [:]
+    /// Frame animation patch: tabs that closed while another tab of their group was already showing in their place,
+    /// but before the app listed that one (Fork, when a tab is closed): each is kept in its tile, by window id, until
+    /// its successor (native id) is listed and takes the tile over, for 1.5 s at most. Collected at once instead, it
+    /// played the closing stand-in over the new tab (the window seemed to shrink) and the screen was re-tiled without
+    /// the group, then again with the new tab as a newcomer.
+    @MainActor static var closedTabsHeld: [OpaqueWindowId: (successor: UInt32, since: CFAbsoluteTime)] = [:]
+
+    /// Frame animation patch: whether `window`, gone from this app's list, is kept for now (see closedTabsHeld).
+    @MainActor func holdsClosedTab(_ window: MacWindow) -> Bool {
+        let now = CFAbsoluteTimeGetCurrent()
+        if let held = Self.closedTabsHeld[window.windowId] {
+            if now - held.since < 1.5 { return true }
+            Self.closedTabsHeld[window.windowId] = nil
+            logAnimated("closed window=\(window.windowId): tab \(held.successor) wasn't listed in time; collected")
+            return false
+        }
+        guard isAutolayoutOn, !windowsWithTileHandedOn.contains(window.windowId), window.parent is TilingContainer,
+              let tile = window.lastAppliedLayoutPhysicalRect, let successor = tabShowing(at: tile, insteadOf: window.windowId)
+        else { return false }
+        Self.closedTabsHeld[window.windowId] = (successor, now)
+        logAnimated("closed window=\(window.windowId): tab \(successor) is showing in its place; held")
+        // Looked at again soon, and once more after the time is up.
+        for delay in [0.25, 0.6, 1.6] {
+            Task.startUnstructured { @MainActor in
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                scheduleCancellableCompleteRefreshSession(.ax("closedTabHeld"))
+            }
+        }
+        return true
+    }
+
+    /// Frame animation patch: another window of this app on screen in `tile`, where `closed` was: a tab of its group
+    /// that has come forward. Its native id.
+    @MainActor func tabShowing(at tile: Rect, insteadOf closed: OpaqueWindowId) -> UInt32? {
+        let closedNative = nativeWindowId(of: closed)
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        for info in list {
+            guard (info[kCGWindowOwnerPID as String] as? Int).map({ pid_t($0) }) == pid,
+                  (info[kCGWindowLayer as String] as? Int) == 0,
+                  let number = (info[kCGWindowNumber as String] as? Int).map({ UInt32($0) }), number != closedNative,
+                  let bounds = (info[kCGWindowBounds as String] as? [String: Any]).flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) })
+            else { continue }
+            // (One that's already shown and tiled somewhere is a window of its own, not a successor.)
+            if let id = opaqueWindowId(of: number), let known = MacWindow.allWindowsMap[id], known.lifeStatus == .alive,
+               known.lastAppliedLayoutPhysicalRect != nil
+            {
+                continue
+            }
+            if Rect(topLeftX: bounds.minX, topLeftY: bounds.minY, width: bounds.width, height: bounds.height).isSameTabGroupFrame(as: tile) {
+                return number
+            }
+        }
+        return nil
+    }
     @MainActor private var shownWindowIds: Set<OpaqueWindowId> = []
     @MainActor private var seenWindowIds: Set<OpaqueWindowId> = []
     @MainActor private var windowsToGrowIn: Set<OpaqueWindowId> = [] // frame animation patch: see applyWindowStatuses
@@ -792,7 +863,6 @@ extension [UInt32: AxWindow] {
         if let existing = self[id] { return existing }
         // Delay new window detection if mouse is down
         // It helps with apps that allow dragging their tabs out to create new windows
-        // https://github.com/nikitabobko/AeroSpace/issues/1001
         if isLeftMouseButtonDown { return nil }
 
         if let window = try AxWindow.new(windowId: id, axWindow, nsApp, job) {
@@ -811,8 +881,7 @@ private func getAxRect(window: AXUIElement) -> Rect? {
 }
 
 private func setFrame(_ window: AXUIElement, _ topLeft: Point?, _ size: CGSize?, _ job: RunLoopJob) throws {
-    // Set size and then the position. The order is important https://github.com/nikitabobko/AeroSpace/issues/143
-    //                                                        https://github.com/nikitabobko/AeroSpace/issues/335
+    // Set size and then the position. The order is important
     if let size { window.set(Ax.sizeAttr, size) }
     try job.checkCancellation()
     if let topLeft { window.set(Ax.topLeftCornerAttr, topLeft) } else { return }
@@ -838,15 +907,15 @@ private func disableAnimations<T>(app: AXUIElement, _ job: RunLoopJob, _ body: (
 }
 
 // ---------- Frame animation patch ----------
-// Not part of upstream AeroSpace. Instead of jumping, a window slides from its current frame to the new one with an
+// Instead of jumping, a window slides from its current frame to the new one with an
 // ease-out curve, stepped by a timer on the app's own AX thread (so different apps animate in parallel).
-// Duration: `defaults write bobko.aerospace FrameAnimationDurationMs -int 200` (0 turns animation off). Default 200.
+// Duration: `defaults write local.window-tiler FrameAnimationDurationMs -int 200` (0 turns animation off). Default 200.
 //
 // A window that has just opened grows into its tile instead, from the tile's top or left edge (see growInStart).
 // It jumps instead of sliding when: the window was just hidden in a corner or starts mostly off screen, the left mouse
 // button is down (the user is dragging or resizing), the target is the one the window was last slid to (windows that
 // snap their own size, like Terminal's text grid, would otherwise re-slide on every layout pass), or the app is too
-// slow to keep up. AeroSpace ignores the move/resize notifications a slide causes (AnimatingWindowRegistry), so the
+// slow to keep up. Window Tiler ignores the move/resize notifications a slide causes (AnimatingWindowRegistry), so the
 // steps aren't mistaken for mouse drags and don't each trigger a full refresh.
 
 var frameAnimationDuration: CFTimeInterval {
@@ -1015,7 +1084,7 @@ final class FrameAnimator {
             startTimerIfNeeded()
             return
         }
-        // AeroSpace re-applies the layout often; the same target keeps the running slide going.
+        // Window Tiler re-applies the layout often; the same target keeps the running slide going.
         if let running = animations[id], running.to.isClose(to: target) { return }
         let wasParked = parked.remove(id) != nil
         let repeatsLastTarget = animations[id] == nil && lastTargets[id]?.isClose(to: target) == true
@@ -1043,7 +1112,7 @@ final class FrameAnimator {
                 // Something else moved it (dropped back on its own tile after a drag): it slides home.
                 wasMovedAway = abs(shown.topLeftX - target.topLeftX) > 8 || abs(shown.topLeftY - target.topLeftY) > 8
                 // With the button down that something is the user, dragging or resizing a window whose app hasn't
-                // told AeroSpace yet: it's left alone. Every release is followed by a pass that looks again.
+                // told Window Tiler yet: it's left alone. Every release is followed by a pass that looks again.
                 if isLeftMouseButtonPressed {
                     refusals[id] = nil
                     return
@@ -1060,7 +1129,7 @@ final class FrameAnimator {
             refusals[id] = nil
             return stopTimerIfIdle()
         }
-        // Already there (a window that was tiled before AeroSpace started, or one whose tile came back).
+        // Already there (a window that was tiled before Window Tiler started, or one whose tile came back).
         if !wasRunning, from.isClose(to: target), !wasParked { return }
         // A window that has just gone into macOS full screen or been minimised is still in the tiles until the next
         // complete refresh notices. Writing its tile's frame to it now would fight the system's own animation.
@@ -1465,7 +1534,7 @@ final class FrameAnimator {
     }
 
     /// Some apps apply a frame late or drop it (Brave, just after a window leaves full screen or a tab is torn off),
-    /// and the resize they do instead arrives while AeroSpace is still ignoring the slide's notifications. Look again
+    /// and the resize they do instead arrives while Window Tiler is still ignoring the slide's notifications. Look again
     /// shortly after and re-apply the frame if the window is clearly somewhere else. Small differences are left alone:
     /// apps like Terminal snap their size to a text grid.
     private func checkLater(_ window: AXUIElement, id: UInt32, _ target: Rect, delays: [CFTimeInterval] = [0.3, 1.0, 2.0]) {
@@ -1616,7 +1685,7 @@ final class FrameAnimator {
         }
     }
 
-    /// `id`: the moves and resizes this causes are AeroSpace's own doing, and mustn't be read as the user dragging the
+    /// `id`: the moves and resizes this causes are Window Tiler's own doing, and mustn't be read as the user dragging the
     /// window (when the mouse button happens to be down) or start another refresh.
     private func jump(_ window: AXUIElement, _ target: Rect, id: UInt32? = nil) {
         if let id { AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id) }
@@ -1821,7 +1890,7 @@ extension Rect {
     }
 
     /// Frame animation patch: where the stand-in for a closed window shrinks to: a thin strip along the screen edge
-    /// its tile is on, away from the neighbour growing into the space (the stand-in is AeroSpace's own window, so it
+    /// its tile is on, away from the neighbour growing into the space (the stand-in is Window Tiler's own window, so it
     /// can move and resize in one go). A window alone on the screen shrinks to its middle.
     func closingStandInEnd(on screen: Rect) -> Rect {
         let tolerance: CGFloat = 4

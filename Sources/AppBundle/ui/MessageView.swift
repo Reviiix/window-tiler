@@ -3,11 +3,11 @@ import SwiftUI
 
 @MainActor
 public func getMessageWindow(messageModel: MessageModel) -> some Scene {
-    // Using SwiftUI.Window because another class in AeroSpace is already called Window
-    SwiftUI.Window(messageModel.message?.title ?? aeroSpaceAppName, id: messageWindowId) {
+    // Using SwiftUI.Window because another class in Window Tiler is already called Window
+    SwiftUI.Window(messageModel.message?.title ?? windowTilerAppName, id: messageWindowId) {
         MessageView(model: messageModel)
             .onAppear {
-                // Set activation policy; otherwise, AeroSpace windows won't be able to receive focus and accept keyboard input
+                // Set activation policy; otherwise, Window Tiler windows won't be able to receive focus and accept keyboard input
                 NSApp.setActivationPolicy(.accessory)
                 NSApplication.shared.windows.forEach {
                     if $0.identifier?.rawValue == messageWindowId {
@@ -23,7 +23,7 @@ public func getMessageWindow(messageModel: MessageModel) -> some Scene {
     //.windowLevel(.floating) //This might be the SwiftUI way of doing window level instead of the onAppear block above, but it's only available from #macos15
 }
 
-public let messageWindowId = "\(aeroSpaceAppName).messageView"
+public let messageWindowId = "\(windowTilerAppName).messageView"
 
 struct MessageView: View {
     @StateObject private var model: MessageModel
@@ -121,7 +121,7 @@ public struct Message: Hashable, Equatable {
 
     init(
         type: MessageType = .config,
-        title: String = aeroSpaceAppName,
+        title: String = windowTilerAppName,
         description: String = "Window Tiler Config Diagnostics",
         body: String,
         containsWarnings: Bool,

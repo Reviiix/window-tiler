@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor
 public func menuBar(viewModel: TrayMenuModel) -> some Scene { // todo should it be converted to "SwiftUI struct"?
     MenuBarExtra {
-        let shortIdentification = "\(aeroSpaceAppName) v\(aeroSpaceAppVersion) \(gitShortHash)"
+        let shortIdentification = "\(windowTilerAppName) v\(windowTilerAppVersion) \(gitShortHash)"
         Text(shortIdentification) // frame animation patch: "Copy to clipboard" is removed
         Divider()
 
@@ -38,7 +38,7 @@ public func menuBar(viewModel: TrayMenuModel) -> some Scene { // todo should it 
                 }
                 Divider()
             }
-            // Frame animation patch: the "Sponsor AeroSpace on GitHub" item is removed.
+            // Frame animation patch: the "Sponsor Window Tiler on GitHub" item is removed.
             Button(viewModel.isEnabled ? "Disable" : "Enable") {
                 Task.startUnstructured {
                     try await runLightSession(.menuBarButton, .forceRun) {
@@ -55,7 +55,7 @@ public func menuBar(viewModel: TrayMenuModel) -> some Scene { // todo should it 
                 viewModel.axPermissionStatus = .waitingWithPrompt
             }
         }
-        Button("Quit \(aeroSpaceAppName)") {
+        Button("Quit \(windowTilerAppName)") {
             Task.startUnstructured {
                 terminationHandler?.beforeTermination()
                 terminateApp()

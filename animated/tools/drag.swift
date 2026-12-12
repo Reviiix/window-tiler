@@ -8,6 +8,6 @@ let steps = max(2, Int(dur * 120))
 for i in 1...steps { let t = Double(i) / Double(steps); post(.leftMouseDragged, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t); usleep(UInt32(dur / Double(steps) * 1e6)) }
 usleep(UInt32(hold * 1e6)); post(.leftMouseUp, x2, y2)
 // A release posted just before the process ends is sometimes lost, and the button then stays down for everything that
-// asks (AeroSpace holds off new windows and layout while it is): wait for it to land, and post it again if it didn't.
+// asks (Window Tiler holds off new windows and layout while it is): wait for it to land, and post it again if it didn't.
 usleep(120_000)
 if CGEventSource.buttonState(.combinedSessionState, button: .left) { post(.leftMouseUp, x2, y2); usleep(120_000) }

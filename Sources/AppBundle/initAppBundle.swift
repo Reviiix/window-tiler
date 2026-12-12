@@ -26,6 +26,7 @@ var experimentalNativeTabs: Bool { unsafe _experimentalNativeTabs == true }
 
         startUnixSocketServer()
         GlobalObserver.initObserver()
+        initDockBadges() // frame animation patch
         Workspace.garbageCollectUnusedWorkspaces() // init workspaces
         for monitor in Monitor.all {
             _ = monitor.getWorkspacesContainerOrCreate().children.filterIsInstance(of: Workspace.self)
@@ -79,7 +80,7 @@ private let serverHelp = """
 
     OPTIONS:
       -h, --help              Print help
-      -v, --version           Print AeroSpace.app version
+      -v, --version           Print Window Tiler.app version
       --config-path <path>    Config path. It will take priority over ~/.window-tiler.toml
                               and ${XDG_CONFIG_HOME}/window-tiler/window-tiler.toml
       --read-only             Disable window management.
@@ -99,7 +100,7 @@ private func initServerArgs() {
         index += 1
         switch current {
             case "--version", "-v":
-                exit(EXIT_CODE_ZERO, out: "\(aeroSpaceAppVersion) \(gitHash)")
+                exit(EXIT_CODE_ZERO, out: "\(windowTilerAppVersion) \(gitHash)")
             case "--config-path":
                 switch args.getOrNil(atIndex: index) {
                     case let arg?: unsafe _serverArgs.configLocation = arg

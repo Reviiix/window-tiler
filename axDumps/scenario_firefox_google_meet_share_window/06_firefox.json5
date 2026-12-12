@@ -1,5 +1,5 @@
 {
-  "Aero.AXApp" : {
+  "Tiler.AXApp" : {
     "AXExtrasMenuBar" : "<AXUIElement 0x60000336b4e0> {pid=979}",
     "AXFocusedUIElement" : "AXUIElement(windowId_native=307, title=nil, role=\"AXWebArea\", subrole=nil)",
     "AXFocusedWindow" : "AXUIElement(windowId_native=307, title=\"Meet – rsf-trih-oxo\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
@@ -19,20 +19,20 @@
       "AXUIElement(windowId_native=391, title=\"Window\", role=\"AXWindow\", subrole=\"AXDialog\")",
       "AXUIElement(windowId_native=307, title=\"Meet – rsf-trih-oxo\", role=\"AXWindow\", subrole=\"AXStandardWindow\")"
     ],
-    "Aero.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden"
+    "Tiler.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden"
   },
-  "Aero.App.appBundleId" : "org.mozilla.firefox",
-  "Aero.App.nsApp.activationPolicy" : "regular",
-  "Aero.App.nsApp.execPath" : "file:///Applications/Firefox.app/Contents/MacOS/firefox",
-  "Aero.App.version" : "13925.6.9",
-  "Aero.App.versionShort" : "139.0.4",
-  "Aero.AxUiElementWindowType" : "popup",
-  "Aero.AxUiElementWindowType_isDialogHeuristic" : true,
-  "Aero.windowId_native" : 17,
-  "Aero.macOS.version" : "Version 15.5 (Build 24F74)",
-  "Aero.on-window-detected" : [
+  "Tiler.App.appBundleId" : "org.mozilla.firefox",
+  "Tiler.App.nsApp.activationPolicy" : "regular",
+  "Tiler.App.nsApp.execPath" : "file:///Applications/Firefox.app/Contents/MacOS/firefox",
+  "Tiler.App.version" : "13925.6.9",
+  "Tiler.App.versionShort" : "139.0.4",
+  "Tiler.AxUiElementWindowType" : "popup",
+  "Tiler.AxUiElementWindowType_isDialogHeuristic" : true,
+  "Tiler.windowId_native" : 17,
+  "Tiler.macOS.version" : "Version 15.5 (Build 24F74)",
+  "Tiler.on-window-detected" : [
 
   ],
-  "Aero.treeNodeParent" : "Optional(AppBundle.TilingContainer)",
-  "Aero.workspace" : "F"
+  "Tiler.treeNodeParent" : "Optional(AppBundle.TilingContainer)",
+  "Tiler.workspace" : "F"
 }

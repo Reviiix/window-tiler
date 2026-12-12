@@ -10,8 +10,8 @@
     "AXTitle" : null,
     "AXTopLevelUIElement" : "AXUIElement(windowId_native=3008, title=\"Files - Torrent Inspector\", role=\"AXWindow\", subrole=\"AXFloatingWindow\")",
     "AXWindow" : "AXUIElement(windowId_native=3008, title=\"Files - Torrent Inspector\", role=\"AXWindow\", subrole=\"AXFloatingWindow\")",
-    "Aero.AxFailed" : "get.AXTitle",
-    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription, AXEdited"
+    "Tiler.AxFailed" : "get.AXTitle",
+    "Tiler.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription, AXEdited"
   },
   "AXDefaultButton" : null,
   "AXDocument" : null,
@@ -30,8 +30,8 @@
     "AXTitle" : null,
     "AXTopLevelUIElement" : "AXUIElement(windowId_native=3008, title=\"Files - Torrent Inspector\", role=\"AXWindow\", subrole=\"AXFloatingWindow\")",
     "AXWindow" : "AXUIElement(windowId_native=3008, title=\"Files - Torrent Inspector\", role=\"AXWindow\", subrole=\"AXFloatingWindow\")",
-    "Aero.AxFailed" : "get.AXTitle",
-    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription"
+    "Tiler.AxFailed" : "get.AXTitle",
+    "Tiler.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription"
   },
   "AXMinimized" : 0,
   "AXModal" : 0,
@@ -56,10 +56,10 @@
     "AXTitle" : null,
     "AXTopLevelUIElement" : "AXUIElement(windowId_native=3008, title=\"Files - Torrent Inspector\", role=\"AXWindow\", subrole=\"AXFloatingWindow\")",
     "AXWindow" : "AXUIElement(windowId_native=3008, title=\"Files - Torrent Inspector\", role=\"AXWindow\", subrole=\"AXFloatingWindow\")",
-    "Aero.AxFailed" : "get.AXTitle",
-    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXChildren, AXHelp, AXPosition, AXRoleDescription"
+    "Tiler.AxFailed" : "get.AXTitle",
+    "Tiler.AxIgnored" : "AXFrame, AXSize, AXFocused, AXChildren, AXHelp, AXPosition, AXRoleDescription"
   },
-  "Aero.AXApp" : {
+  "Tiler.AXApp" : {
     "AXExtrasMenuBar" : null,
     "AXFocusedUIElement" : "AXUIElement(windowId_native=3008, title=\"Files - Torrent Inspector\", role=\"AXWindow\", subrole=\"AXFloatingWindow\")",
     "AXFocusedWindow" : "AXUIElement(windowId_native=3008, title=\"Files - Torrent Inspector\", role=\"AXWindow\", subrole=\"AXFloatingWindow\")",
@@ -78,28 +78,28 @@
       "AXUIElement(windowId_native=3008, title=\"Files - Torrent Inspector\", role=\"AXWindow\", subrole=\"AXFloatingWindow\")",
       "AXUIElement(windowId_native=3007, title=\"Transmission\", role=\"AXWindow\", subrole=\"AXStandardWindow\")"
     ],
-    "Aero.AxFailed" : "isWritable.AXFunctionRowTopLevelElements, get.AXFrame, isWritable.AXFrame, get.AXExtrasMenuBar, isWritable.AXExtrasMenuBar, get.AXSize, isWritable.AXSize, get.AXPosition, isWritable.AXPosition",
-    "Aero.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden",
-    "Aero.AxWritable" : "AXFrontmost"
+    "Tiler.AxFailed" : "isWritable.AXFunctionRowTopLevelElements, get.AXFrame, isWritable.AXFrame, get.AXExtrasMenuBar, isWritable.AXExtrasMenuBar, get.AXSize, isWritable.AXSize, get.AXPosition, isWritable.AXPosition",
+    "Tiler.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden",
+    "Tiler.AxWritable" : "AXFrontmost"
   },
-  "Aero.App.appBundleId" : "org.m0k.transmission",
-  "Aero.App.nsApp.activationPolicy" : "regular",
-  "Aero.App.nsApp.appBundlePath" : "file:///Applications/Transmission.app/",
-  "Aero.App.nsApp.execPath" : "file:///Applications/Transmission.app/Contents/MacOS/Transmission",
-  "Aero.App.pid" : 87714,
-  "Aero.App.version" : "14714.3.0",
-  "Aero.App.versionShort" : "3.00",
-  "Aero.AxFailed" : "isWritable.AXFrame, get.AXGrowArea, get.AXDocument, isWritable.AXActivationPoint, get.AXFullScreenButton, get.AXProxy, get.AXDefaultButton, get.AXCancelButton, get.AXToolbarButton",
-  "Aero.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
-  "Aero.AxUiElementWindowType" : "dialog",
-  "Aero.AxUiElementWindowType_isDialogHeuristic" : true,
-  "Aero.AxWritable" : "AXPosition, AXSections, AXSize",
-  "Aero.windowId_native" : 3008,
-  "Aero.macOS.version" : "Version 26.1 (Build 25B78)",
-  "Aero.on-window-detected" : [
+  "Tiler.App.appBundleId" : "org.m0k.transmission",
+  "Tiler.App.nsApp.activationPolicy" : "regular",
+  "Tiler.App.nsApp.appBundlePath" : "file:///Applications/Transmission.app/",
+  "Tiler.App.nsApp.execPath" : "file:///Applications/Transmission.app/Contents/MacOS/Transmission",
+  "Tiler.App.pid" : 87714,
+  "Tiler.App.version" : "14714.3.0",
+  "Tiler.App.versionShort" : "3.00",
+  "Tiler.AxFailed" : "isWritable.AXFrame, get.AXGrowArea, get.AXDocument, isWritable.AXActivationPoint, get.AXFullScreenButton, get.AXProxy, get.AXDefaultButton, get.AXCancelButton, get.AXToolbarButton",
+  "Tiler.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
+  "Tiler.AxUiElementWindowType" : "dialog",
+  "Tiler.AxUiElementWindowType_isDialogHeuristic" : true,
+  "Tiler.AxWritable" : "AXPosition, AXSections, AXSize",
+  "Tiler.windowId_native" : 3008,
+  "Tiler.macOS.version" : "Version 26.1 (Build 25B78)",
+  "Tiler.on-window-detected" : [
 
   ],
-  "Aero.treeNodeParent" : "Optional(AppBundle.Workspace)",
-  "Aero.windowLevel" : "normalWindow",
-  "Aero.workspace" : "B"
+  "Tiler.treeNodeParent" : "Optional(AppBundle.Workspace)",
+  "Tiler.windowLevel" : "normalWindow",
+  "Tiler.workspace" : "B"
 }

@@ -21,18 +21,18 @@ func checkAxDumpsRecursive(_ dir: URL) throws {
 
         let rawJson = try JSONSerialization.jsonObject(with: Data.init(contentsOf: file), options: [.json5Allowed]) as! [String: Any]
         let json = Json.newOrDieRecursive(rawJson).asDictOrDie
-        let app = json["Aero.AXApp"]!.asDictOrDie
-        let appBundleId = (rawJson["Aero.App.appBundleId"] as? String).flatMap { KnownBundleId.init(rawValue: $0) }
-        let windowLevel = json["Aero.windowLevel"].map { MacOsWindowLevel.fromJson($0) ?? dieT() }
-        let activationPolicy: NSApplication.ActivationPolicy = .from(string: rawJson["Aero.App.nsApp.activationPolicy"] as! String)
+        let app = json["Tiler.AXApp"]!.asDictOrDie
+        let appBundleId = (rawJson["Tiler.App.appBundleId"] as? String).flatMap { KnownBundleId.init(rawValue: $0) }
+        let windowLevel = json["Tiler.windowLevel"].map { MacOsWindowLevel.fromJson($0) ?? dieT() }
+        let activationPolicy: NSApplication.ActivationPolicy = .from(string: rawJson["Tiler.App.nsApp.activationPolicy"] as! String)
         assertEquals(
             json.getWindowType(axApp: app, appBundleId, activationPolicy, windowLevel).valueOrNilIfTimeout,
-            AxUiElementWindowType(rawValue: rawJson["Aero.AxUiElementWindowType"] as? String ?? dieT()),
+            AxUiElementWindowType(rawValue: rawJson["Tiler.AxUiElementWindowType"] as? String ?? dieT()),
             additionalMsg: "\(file.path()):0:0: AxUiElementWindowType doesn't match",
         )
         assertEquals(
             json.isDialogHeuristic(appBundleId, windowLevel).valueOrNilIfTimeout,
-            rawJson["Aero.AxUiElementWindowType_isDialogHeuristic"] as? Bool ?? dieT(),
+            rawJson["Tiler.AxUiElementWindowType_isDialogHeuristic"] as? Bool ?? dieT(),
             additionalMsg: "\(file.path()):0:0: AxUiElementWindowType_isDialogHeuristic doesn't match",
         )
     }
@@ -51,12 +51,12 @@ extension [String: Json]: AxUiElementMock {
         }
     }
 
-    private var isSynthetic: Bool { self[kAXAeroSynthetic] != nil }
+    private var isSynthetic: Bool { self[kAXTilerSynthetic] != nil }
 
     public func containingNativeWindowId() -> AxResult<CGWindowID> { .succ(_containingNativeWindowId()) }
 
     private func _containingNativeWindowId() -> CGWindowID {
-        let windowId = self["Aero.windowId_native"]?.asInt64OrNil ?? dieT()
+        let windowId = self["Tiler.windowId_native"]?.asInt64OrNil ?? dieT()
         return UInt32.init(exactly: windowId).orDie()
     }
 }
