@@ -10,7 +10,7 @@ quit if the tool launched it.
 ## Build
 
     cd animated/tools && mkdir -p bin
-    for t in testapp wins trackall drag click dockicon; do swiftc -O $t.swift -o bin/$t; done
+    for t in testapp wins trackall drag click dockicon follow; do swiftc -O $t.swift -o bin/$t; done
 
 `bin/` and `runs/` are not in git.
 
@@ -35,6 +35,7 @@ quit if the tool launched it.
 | `tabs.sh [monitor] [other\|same] [n] [extra]` | New tabs in a tab group that shares a column (with `extra` more windows on the screen): the group should keep its slot and the column its halves. |
 | `dragslow.sh [n] [other\|same] [x] [y]` | A slow-redraw window dragged from the laptop to the left screen: it should end in a tile there, not where it was let go. |
 | `rowdown.sh [n]` | Claude's window (Electron) sent from the right half of the left screen to its bottom row: it should never drop onto the laptop screen below. |
+| `dragacross.sh [monitor] [ms] [extra]` | Drags a window slowly across its screen and prints any point where it falls behind the pointer (`follow` samples both). |
 
 ## Reading a `matrix.py` log
 
