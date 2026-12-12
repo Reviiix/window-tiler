@@ -19,10 +19,18 @@ func restoreMinimizedWindowAfterDockClick(at click: Point) {
     let point = CGPoint(x: click.x, y: click.y)
     Task.startUnstructured { @MainActor in
         guard let app = await Task.detached(operation: { dockApplicationUrl(at: point) }).value else { return }
-        let minimized = macosMinimizedWindowsContainer.children.compactMap { $0 as? MacWindow }
+        var minimized = macosMinimizedWindowsContainer.children.compactMap { $0 as? MacWindow }
             .filter { $0.macApp.nsApp.bundleURL?.standardizedFileURL == app.standardizedFileURL }
         guard !minimized.isEmpty else { return }
         try await Task.sleep(for: .milliseconds(350)) // macOS first: it restores one itself when no other window is showing
+        // Two copies of one app (two Unity editors) each have a Dock icon, and nothing says which was clicked but
+        // the one that came to the front. If that can't be told, nothing is restored.
+        let copies = NSWorkspace.shared.runningApplications.count { $0.bundleURL?.standardizedFileURL == app.standardizedFileURL }
+        if copies > 1 {
+            guard let front = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
+            minimized = minimized.filter { $0.macApp.pid == front }
+            guard !minimized.isEmpty else { return }
+        }
         var stillMinimized: [MacWindow] = []
         for window in minimized where try await window.isMacosMinimized(.cancellable) { stillMinimized.append(window) }
         guard stillMinimized.count == minimized.count, let window = stillMinimized.last else { return }
