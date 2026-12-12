@@ -38,9 +38,11 @@ func resetManipulatedWithMouseIfPossible() async throws {
         for workspace in Workspace.all {
             workspace.resetResizeWeightBeforeResizeRecursive()
         }
-        // Frame animation patch: re-tile both monitors straight away; a complete refresh may first wait for a slow app.
+        // Frame animation patch: re-tile straight away, whether the window was dropped on another monitor, on its own
+        // screen, or resized. A complete refresh first waits for every app to answer (over a second with a busy one),
+        // and the one scheduled below is cancelled by the next one before it lays anything out.
         // runLightSession schedules the complete refresh itself.
-        if wasDropped, let token: RunSessionGuard = .isServerEnabled,
+        if let token: RunSessionGuard = .isServerEnabled,
            (try? await runLightSession(.resetManipulatedWithMouse, token) {}) != nil
         {
             return
