@@ -1,0 +1,44 @@
+# Test tools for the animated build
+
+Small programs for checking how windows move and where they end up. They drive the installed AeroSpace through its
+own command line and through synthetic mouse events, and read window positions straight from the window server, so
+what they report is what is on screen.
+
+Only windows a tool opened are closed afterwards. A real app is only launched if it isn't already running, and only
+quit if the tool launched it.
+
+## Build
+
+    cd animated/tools && mkdir -p bin
+    for t in testapp wins trackall drag click dockicon; do swiftc -O $t.swift -o bin/$t; done
+
+`bin/` and `runs/` are not in git.
+
+## What each one does
+
+| Tool | Use |
+| --- | --- |
+| `testapp <cmdfile> <logfile>` | A scriptable app. Lines appended to the command file open, close, minimise, full-screen and tab its windows. Options on `open` make awkward windows: a minimum or maximum size, a size that snaps to a grid (like Terminal), slow redraws, frames applied late, native tabs. |
+| `wins` | Every window: id, pid, on screen or not, x y w h, owner. Also the screens. |
+| `trackall <ms> <interval ms>` | Samples every window's frame for a while. One line per change: time, id, owner, x y w h. |
+| `drag x1 y1 x2 y2 [ms] [hold ms]` | A mouse drag. |
+| `click x y` / `click key <keycode>` | A click or a key press. |
+| `dockicon <app name>` | Where that app's Dock icon is. |
+| `analyze.py <trace> <window id>` | Steps, gaps between steps and direction changes for one window in a `trackall` trace. |
+| `matrix.py --seed N --steps N` | A random walk of opens, closes, moves, swaps, drags, minimises, tabs and full screens on test windows of every kind. After each action it checks every screen is in one of the 1 to 4 window shapes and that nothing jumped, wobbled or was slow to settle. Results in `runs/<stamp>-seedN/log.txt`. `--only a,b` limits the actions. |
+| `appprobe.py [apps]` | Launches real apps one at a time beside test windows and records how each took to a half and a quarter tile. |
+| `growleft.sh <window id>` | How a window's right edge behaves while it grows to the left (the hardest slide to keep steady). |
+| `cross.sh [from] [to] [n]` | Traces a window moving to a tile on another screen. |
+| `slots.sh [monitor]` | Minimise and restore, and macOS full screen and back: windows should return to the slot they left. |
+| `least.sh [monitor] [minw] [minh]` | A window that can't shrink to its tile: it should get the room it needs and its neighbour the rest. |
+
+## Reading a `matrix.py` log
+
+- `LAYOUT`: a window wasn't on a tile when everything had settled. This is the one that matters.
+- `JUMP`: a window that should have slid covered most of the distance in one step.
+- `WOBBLE`: an edge went back and forth during a slide. A window growing to the left always shows some: a position
+  shows at once and a size about a frame later, so its right edge is briefly short on each step.
+- `SLOW`: took more than 1.1 s to come to rest.
+
+The `late`, `slow` and `slower` kinds are deliberately badly behaved apps. Jumps and wobbles from them are expected;
+layout failures are not.
