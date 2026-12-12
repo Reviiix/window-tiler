@@ -180,6 +180,7 @@ private func moveOverflowingNewWindows() {
                 // It's a newcomer there, even if that's the screen it just left (which hasn't been laid out since):
                 // the shape is rebuilt around it rather than left with a third column.
                 tiledWindowsByWorkspace[target.name]?.remove(window.windowId)
+                returningSlots[window.windowId] = nil // its slot was on the screen it couldn't go back to
             } else {
                 _ = window.bindAsFloatingWindow(to: workspace)
             }
