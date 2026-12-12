@@ -53,9 +53,17 @@ func applyAutolayoutShapes() {
         }
         guard (2...maxWindowsPerScreen).contains(windows.count) else { continue }
         let newcomers = windows.filter { !previous.contains($0.windowId) }
-        var order = slotOrder(root, ignoring: Set(newcomers.map(\.windowId)))
-        if newcomers.count == 1 {
-            order.insert(newcomers[0], at: windows.count == 4 ? 1 : order.count) // 4: [a, new, b, c] -> [a/new | b/c]
+        let ignored = Set(newcomers.map(\.windowId))
+        var order = slotOrder(root, ignoring: ignored)
+        if newcomers.count == 1 && windows.count == 4 {
+            // The fourth window goes under whichever window has a column to itself, so the two already stacked stay
+            // where they are: [a | b/c] -> [a/new | b/c], and the mirrored [a/b | c] -> [a/b | c/new].
+            func isKept(_ node: TreeNode) -> Bool { (node as? Window).map { !ignored.contains($0.windowId) } ?? true }
+            let firstColumn = root.inhabitedChildren.first(where: isKept) as? TilingContainer
+            let isFirstColumnStacked = (firstColumn?.inhabitedChildren.filter(isKept).count ?? 0) == 2
+            order.insert(newcomers[0], at: isFirstColumnStacked ? 3 : 1)
+        } else if newcomers.count == 2 && order.count == 2 {
+            order = [order[0], newcomers[0], order[1], newcomers[1]] // [a | b] -> [a/new | b/new]: nobody changes side
         } else {
             order += newcomers
         }
