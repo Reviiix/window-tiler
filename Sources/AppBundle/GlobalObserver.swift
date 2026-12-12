@@ -61,7 +61,7 @@ enum GlobalObserver {
             }
         }
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { event in
-            let timestamp = event.timestamp, modifiers = event.modifierFlags // frame animation patch
+            let timestamp = event.timestamp, modifiers = event.modifierFlags, clickCount = event.clickCount // frame animation patch
             guard let token: RunSessionGuard = .isServerEnabled else { return }
             // todo reduce number of refreshSession in the callback
             //  resetManipulatedWithMouseIfPossible might call its own refreshSession
@@ -69,6 +69,7 @@ enum GlobalObserver {
             Task.startUnstructured { @MainActor in
                 lastLeftMouseUp = (CFAbsoluteTimeGetCurrent(), mouseLocation) // frame animation patch
                 restoreMinimizedWindowAfterDockClick(at: mouseLocation, heldFor: timestamp - lastLeftMouseDownTimestamp, modifiers: modifiers) // frame animation patch
+                fillScreenAfterTitleBarDoubleClick(at: mouseLocation, clickCount: clickCount, modifiers: modifiers) // frame animation patch
                 try await resetManipulatedWithMouseIfPossible()
                 let mouseLocation = mouseLocation
                 let clickedMonitor = mouseLocation.monitorApproximation
