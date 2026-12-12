@@ -58,7 +58,18 @@ import Common
                 let staysInTile = isAutolayoutOn && isMacosFullscreen && isTiled
                 if window.isNativeFullscreenInTile != staysInTile {
                     window.isNativeFullscreenInTile = staysInTile
-                    if staysInTile { (window as? MacWindow).map { $0.macApp.stopFrameAnimation($0.windowId) } }
+                    if staysInTile {
+                        (window as? MacWindow).map { $0.macApp.stopFrameAnimation($0.windowId) }
+                    } else {
+                        // Back from full screen. The pass that follows comes while macOS is still putting the window
+                        // back, and leaves it alone; nothing else happens afterwards to bring another. An app that
+                        // snaps its size (Terminal) comes back a few points off the frame it left with, so it's
+                        // looked at again once it has landed.
+                        Task.startUnstructured { @MainActor in
+                            try await Task.sleep(nanoseconds: 1_000_000_000)
+                            scheduleCancellableCompleteRefreshSession(.ax("backFromNativeFullscreen"))
+                        }
+                    }
                 }
                 if staysInTile { continue }
                 switch true {
