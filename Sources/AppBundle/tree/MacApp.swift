@@ -423,13 +423,19 @@ final class MacApp: AbstractApp {
                     if !unlisted.isEmpty {
                         let onScreen = Set(((CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]) ?? [])
                             .compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value })
-                        let activeSpace = CGSGetActiveSpace(CGSMainConnectionID())
+                        // The Space each display is showing (one for all of them unless "Displays have separate
+                        // Spaces" is on, when the active one alone would miss the other displays' windows).
+                        let managed = (CGSCopyManagedDisplaySpaces(CGSMainConnectionID())?.takeRetainedValue() as? [[String: Any]]) ?? []
+                        var shownSpaces = Set(managed.compactMap { ($0["Current Space"] as? [String: Any])?["id64"] as? Int })
+                        if shownSpaces.isEmpty { shownSpaces = [CGSGetActiveSpace(CGSMainConnectionID())] }
                         for id in unlisted where !onScreen.contains(id) {
                             let spaces = (CGSCopySpacesForWindows(CGSMainConnectionID(), 7, [id] as CFArray)?.takeRetainedValue() as? [Int]) ?? []
-                            if !spaces.contains(activeSpace) { continue }
+                            if shownSpaces.isDisjoint(with: spaces) { continue }
                             guard let ax = aliveOrInvisible[id]?.ax else { continue }
-                            if ax.getIndividual(Ax.minimizedAttr).valueOrNil == true { continue }
-                            if ax.getIndividual(Ax.isFullscreenAttr).valueOrNil == true { continue }
+                            // Only a window that says it's neither: one that doesn't answer in time is kept.
+                            let (isMinimized, isFullscreen) = ax.getMultiple(Ax.minimizedAttr, Ax.isFullscreenAttr)
+                            if case .timeout = isMinimized { continue }
+                            if isMinimized.valueOrNil == true || isFullscreen.valueOrNil == true { continue }
                             aliveOrInvisible.removeValue(forKey: id)
                         }
                     }
@@ -1433,6 +1439,7 @@ private extension Rect {
 // Frame animation patch: private window server calls for the ghost window check in refreshAndGetAliveWindowIds.
 @_silgen_name("CGSMainConnectionID") private func CGSMainConnectionID() -> Int32
 @_silgen_name("CGSGetActiveSpace") private func CGSGetActiveSpace(_ cid: Int32) -> Int
+@_silgen_name("CGSCopyManagedDisplaySpaces") private func CGSCopyManagedDisplaySpaces(_ cid: Int32) -> Unmanaged<CFArray>?
 @_silgen_name("CGSCopySpacesForWindows") private func CGSCopySpacesForWindows(_ cid: Int32, _ mask: Int32, _ wids: CFArray) -> Unmanaged<CFArray>?
 @_silgen_name("CGSGetWindowBounds") private func CGSGetWindowBounds(_ cid: Int32, _ wid: UInt32, _ rect: UnsafeMutablePointer<CGRect>) -> Int32
 
