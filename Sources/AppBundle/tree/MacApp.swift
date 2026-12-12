@@ -815,8 +815,8 @@ final class FrameAnimator {
         var isSizeStuck = false
         /// Grows away from an edge it holds steady (to the left with its right edge fixed, or upwards).
         var growsFromAnchor: Bool { anchorsRight && to.width > from.width + 0.5 || anchorsBottom && to.height > from.height + 0.5 }
-        var followsShownSize: Bool { (anchorsRight || anchorsBottom) && !growsFromAnchor && !isSizeStuck }
-        var leapfrogs: Bool { growsFromAnchor && !isSizeStuck }
+        var followsShownSize: Bool { (anchorsRight || anchorsBottom) && !growsFromAnchor && !isSizeStuck && !isLongTrip }
+        var leapfrogs: Bool { growsFromAnchor && !isSizeStuck && !isLongTrip }
         /// The size the window server had when the position was last written, and when a size it hasn't shown yet was
         /// first asked for.
         var shownSize: CGSize? = nil
@@ -1125,6 +1125,27 @@ final class FrameAnimator {
                 ? CGFloat(progress < 0.5 ? 4 * pow(progress, 3) : 1 - pow(-2 * progress + 2, 3) / 2) // ease-in-out cubic
                 : CGFloat(1 - pow(1 - progress, 3)) // ease-out cubic
             var frame = animation.from.interpolated(to: animation.to, eased)
+            if animation.isLongTrip {
+                // On the way to another screen a window pokes past the edge of the one it's leaving, and an app won't
+                // take most sizes for a window in that state (AppKit refuses them outright, or holds the window
+                // under the menu bar while it resizes, and the window arrives still the size of its old tile). So the
+                // trip is in up to three parts: what has to shrink shrinks where the window is, then the window only
+                // moves (the cheapest thing for its app to keep up with), then what has to grow grows once it's there.
+                let from = animation.from, to = animation.to
+                let shrinks = to.width < from.width - 0.5 || to.height < from.height - 0.5
+                let grows = to.width > from.width + 0.5 || to.height > from.height + 0.5
+                let moveStart = shrinks ? 0.15 : 0, moveEnd = grows ? 0.85 : 1
+                let t = min(1, max(0, (progress - moveStart) / (moveEnd - moveStart)))
+                let moved = CGFloat(animation.easesIn ? (t < 0.5 ? 4 * pow(t, 3) : 1 - pow(-2 * t + 2, 3) / 2) : 1 - pow(1 - t, 3))
+                let shrunk = shrinks ? CGFloat(min(1, progress / moveStart)) : 1
+                let grown = grows ? CGFloat(max(0, (progress - moveEnd) / (1 - moveEnd))) : 0
+                frame = Rect(
+                    topLeftX: from.topLeftX + (to.topLeftX - from.topLeftX) * moved,
+                    topLeftY: from.topLeftY + (to.topLeftY - from.topLeftY) * moved,
+                    width: from.width + (to.width - from.width) * (to.width < from.width ? shrunk : grown),
+                    height: from.height + (to.height - from.height) * (to.height < from.height ? shrunk : grown),
+                )
+            }
             if animation.leapfrogs {
                 let leap = max(abs(frame.topLeftX - animation.current.topLeftX), abs(frame.topLeftY - animation.current.topLeftY))
                 if leap > leapLimit { frame = animation.current.interpolated(to: frame, leapLimit / leap) }
@@ -1261,6 +1282,16 @@ final class FrameAnimator {
             AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
             window.set(Ax.topLeftCornerAttr, target.topLeftCorner)
         } else {
+            // A window that pokes past the edge of its screen (it came from a bigger one and was cut down on the way)
+            // refuses the sizes that would just fit, but takes a clearly smaller one, and after that the right one.
+            // Only what's too big is asked smaller: a window that's too big because it's at its minimum size refuses
+            // that too, and doesn't flinch in the other direction.
+            let isTooWide = actual.width > target.width + 24, isTooTall = actual.height > target.height + 24
+            if isTooWide || isTooTall {
+                AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
+                window.set(Ax.sizeAttr, CGSize(width: isTooWide ? max(100, target.width - 60) : actual.width,
+                                               height: isTooTall ? max(100, target.height - 60) : actual.height))
+            }
             jump(window, target, id: id)
         }
     }
