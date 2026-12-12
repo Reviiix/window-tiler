@@ -643,6 +643,14 @@ final class MacApp: AbstractApp {
             }
         }
         window.bind(to: slot.parent, adaptiveWeight: slot.adaptiveWeight, index: slot.index)
+        // It stands where the old tab stood: as far as its neighbours go, it was there when they were last laid out.
+        // (Left with the pass of whatever row it was last laid out in, a second hand-over before the next layout
+        // compared that with this parent's count and could take room back that nobody had taken.)
+        if let parent = slot.parent as? TilingContainer, let pass = parent.getUserData(key: tilesPassKey) {
+            window.putUserData(key: fittedShareKey, data: (parent.orientation, slot.adaptiveWeight, pass))
+        } else {
+            _ = window.cleanUserData(key: fittedShareKey)
+        }
         // A background tab stays next to its group (an invisible window takes no space); a closed one is collected.
         replaced.bind(to: slot.parent, adaptiveWeight: slot.adaptiveWeight, index: slot.index + 1)
         window.markAsMostRecentChild() // the tab that's shown, not the one behind it, is where focus falls back to
