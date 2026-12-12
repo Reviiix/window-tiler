@@ -179,8 +179,10 @@ final class MacWindow: Window {
         setAxFrame(p, nil)
     }
 
+    /// `evenIfTiled`: frame animation patch. A tiled window is put back by the next layout, unless there won't be one
+    /// (Window Tiler is being disabled): then it's put back in the tile it last had here.
     @MainActor
-    func unhideFromCorner() {
+    func unhideFromCorner(evenIfTiled: Bool = false) {
         guard let prevUnhiddenProportionalPositionInsideWorkspaceRect else { return }
         guard let nodeWorkspace else { return } // hiding only makes sense for workspace windows
         guard let parent else { return }
@@ -199,6 +201,8 @@ final class MacWindow: Window {
                 newY = newY.coerce(in: workspaceRect.minY ... max(workspaceRect.minY, workspaceRect.maxY - windowHeight))
 
                 setAxFrame(Point(x: newX, y: newY), nil)
+            case .tiling where evenIfTiled:
+                if let tile = lastAppliedLayoutPhysicalRect { setAxFrame(tile.topLeftCorner, tile.size) }
             case .macosNativeFullscreenWindow, .macosNativeHiddenAppWindow, .macosNativeMinimizedWindow,
                  .macosPopupWindow, .tiling, .rootTilingContainer, .shimContainerRelation: break
         }
