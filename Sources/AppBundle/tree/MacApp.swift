@@ -536,7 +536,6 @@ final class MacApp: AbstractApp {
         // tab included, is registered (alive) before the refresh gets here.
         let shownBefore = shownWindowIds
         let seenBefore = seenWindowIds
-        seenWindowIds.formUnion(statuses.keys)
         let tiled = shownBefore.compactMap { MacWindow.allWindowsMap[$0] }.filter { $0.parent is TilingContainer }
         var arrived: [MacWindow] = []
         for (windowId, lifeStatus) in statuses {
@@ -550,10 +549,17 @@ final class MacApp: AbstractApp {
             if lifeStatus == .alive && !shownBefore.contains(windowId) && window.parent is TilingContainer { arrived.append(window) }
             if lifeStatus == .alive { windowsWithTileHandedOn.remove(windowId) } // shown again: its own close counts
         }
-        defer { shownWindowIds = Set(statuses.filter { $0.value == .alive && demotedTabs[$0.key] == nil }.keys) }
+        // What was shown and seen is only kept once this call has run to its end. A refresh cancelled while a
+        // frame was being read below used to keep it anyway: the old tab was then no longer "shown before" and the
+        // new one no longer an arrival, so the hand-over never happened and the group changed places with its
+        // neighbour for good. Now the next refresh starts from the same state and does it.
+        func keepShown() {
+            shownWindowIds = Set(statuses.filter { $0.value == .alive && demotedTabs[$0.key] == nil }.keys)
+            seenWindowIds.formUnion(statuses.keys)
+        }
         if experimentalNativeTabs || !isTabTrackingStarted {
             isTabTrackingStarted = true
-            return
+            return keepShown()
         }
         // A window never seen before (not a tab that was in the back) grows into its tile on its first layout. Not one
         // the mouse has just dragged out of another window (a torn-off tab): that one is already on screen under the
@@ -598,6 +604,7 @@ final class MacApp: AbstractApp {
             recentlyArrivedWindows[windowId] = nil
             takeTile(of: replaced, for: window, now)
         }
+        keepShown()
     }
 
     @MainActor private var recentlyArrivedWindows: [OpaqueWindowId: CFAbsoluteTime] = [:]
