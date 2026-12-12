@@ -567,7 +567,12 @@ final class MacApp: AbstractApp {
         // the mouse has just dragged out of another window (a torn-off tab): that one is already on screen under the
         // pointer, and slides to its tile from there.
         windowsToGrowIn.formIntersection(statuses.keys)
-        if !isMouseDragJustOver {
+        // Nor the windows an app opens as it starts: it puts them on screen where it last had them well before it
+        // will take a frame from anyone (0.1 to 0.6 s, while it's busy starting), so by then they've been seen at
+        // full size. Cut down to a strip to grow from, they'd change shape twice; they slide and resize from where
+        // they are instead.
+        let isAppJustLaunched = nsApp.launchDate.map { Date().timeIntervalSince($0) < 4 } ?? false
+        if !isMouseDragJustOver, !isAppJustLaunched {
             for window in arrived where !seenBefore.contains(window.windowId) { windowsToGrowIn.insert(window.windowId) }
         }
         var wentToBack = tiled.filter { statuses[$0.windowId] == .invisible && demotedTabs[$0.windowId] == nil }
