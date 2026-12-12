@@ -79,11 +79,14 @@ private func resizeWithMouse(_ window: Window) async throws { // todo cover with
                 // Frame animation patch: an edge only counts as dragged if the button went down on it. A window that
                 // resizes itself while the button is held somewhere inside it (Brave applying a frame late while a
                 // tab is being pressed) isn't the user moving a divider, and mustn't change how the screen is shared.
-                let grabbed = lastLeftMouseDownLocation, grip: CGFloat = 24
+                // The left and top edges are where the tile's are, so only a few points inside them count: a press on
+                // a tab or the title bar isn't one on the top edge. The right and bottom edges of a window that
+                // doesn't quite fill its tile (Terminal's text grid) can be further in.
+                let grabbed = lastLeftMouseDownLocation, grip: CGFloat = 24, inside: CGFloat = 6
                 let isGrabbed: [Bool] = [
-                    grabbed.map { abs($0.x - lastAppliedLayoutRect.minX) <= grip } ?? true,
+                    grabbed.map { (-grip ... inside).contains($0.x - lastAppliedLayoutRect.minX) } ?? true,
                     grabbed.map { abs($0.y - lastAppliedLayoutRect.maxY) <= grip } ?? true,
-                    grabbed.map { abs($0.y - lastAppliedLayoutRect.minY) <= grip } ?? true,
+                    grabbed.map { (-grip ... inside).contains($0.y - lastAppliedLayoutRect.minY) } ?? true,
                     grabbed.map { abs($0.x - lastAppliedLayoutRect.maxX) <= grip } ?? true,
                 ]
                 for (edge, (diff, parent, startIndex, untilIndex)) in table.enumerated() where isGrabbed[edge] {
