@@ -346,10 +346,13 @@ class Run:
         def go():
             w['app'].send(f'close {i}')
             self.mine.pop(i, None); self.minimised.discard(i)
-            if w['kind'] == 'tabs':  # the next tab of its group comes forward
-                for j, o in self.mine.items():
-                    if o.get('group') == w.get('group', i) or j == w.get('group'):
-                        o['background'] = False
+            if w['kind'] == 'tabs' and not w.get('background'):  # one tab of its group comes forward: macOS picks which
+                time.sleep(0.7)
+                b = bounds()
+                rest = [j for j, o in self.mine.items() if o.get('group') == w.get('group', i) or j == w.get('group')]
+                if any(b.get(j, {}).get('on') for j in rest):
+                    for j in rest:
+                        self.mine[j]['background'] = not b.get(j, {}).get('on')
         self.act(f'close {i} ({w["kind"]})', go)
 
     def a_move_monitor(self):
