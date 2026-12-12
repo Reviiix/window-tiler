@@ -177,7 +177,12 @@ func autolayoutWindowReplaced(_ old: OpaqueWindowId, by new: OpaqueWindowId) {
     // The old tab can go to the back a moment before its successor is known for one (a tab opened in a group on a
     // screen that doesn't have focus), and its screen is laid out without either in between. The successor then
     // arrives as a newcomer: it goes to the slot the old tab left, not to the end of the shape.
-    if let saved = savedSlots.removeValue(forKey: old), !wasStillCounted { returningSlots[new] = (saved.slot, saved.leftAt) }
+    // (If it was itself tiled on that screen in between, it's uncounted there, so the next pass takes it for the
+    // returning newcomer it is and rebuilds the shape with it at the slot, rather than leaving three columns.)
+    if let saved = savedSlots.removeValue(forKey: old), !wasStillCounted {
+        returningSlots[new] = (saved.slot, saved.leftAt)
+        tiledWindowsByWorkspace[saved.workspace]?.remove(new)
+    }
 }
 
 /// A window that just arrived on a full screen moves to the visible screen with the fewest windows, or floats if every
