@@ -978,7 +978,9 @@ final class FrameAnimator {
               !isLeftMouseButtonPressed || slidesDuringDrag
         else {
             animations[id] = nil
-            if wasRunning { jump(window, target, id: id) } else { correct(window, id: id, from: from, to: target) }
+            // Asking smaller first is for a window that has already refused this tile, not for one being given a
+            // new one: on every pass of a quick divider drag it made the neighbour flinch 60 points narrower.
+            if wasRunning { jump(window, target, id: id) } else { correct(window, id: id, from: from, to: target, shrinksFirst: repeatsLastTarget) }
             checkLater(window, id: id, target)
             stopTimerIfIdle()
             return
@@ -1403,7 +1405,7 @@ final class FrameAnimator {
     /// (some Chromium and Electron windows) can apply a size with the position the window had when the size was asked
     /// for, undoing a move made in between; so a window that's already the right size is only moved, and a correction
     /// that needed both settles on the next look at the latest.
-    private func correct(_ window: AXUIElement, id: UInt32, from actual: Rect, to target: Rect) {
+    private func correct(_ window: AXUIElement, id: UInt32, from actual: Rect, to target: Rect, shrinksFirst: Bool = true) {
         if actual.hasSize(of: target) {
             AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
             window.set(Ax.topLeftCornerAttr, target.topLeftCorner)
@@ -1413,7 +1415,7 @@ final class FrameAnimator {
             // Only what's too big is asked smaller: a window that's too big because it's at its minimum size refuses
             // that too, and doesn't flinch in the other direction.
             let isTooWide = actual.width > target.width + 24, isTooTall = actual.height > target.height + 24
-            if isTooWide || isTooTall {
+            if shrinksFirst, isTooWide || isTooTall {
                 AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
                 window.set(Ax.sizeAttr, CGSize(width: isTooWide ? max(100, target.width - 60) : actual.width,
                                                height: isTooTall ? max(100, target.height - 60) : actual.height))
