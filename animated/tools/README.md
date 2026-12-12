@@ -34,6 +34,7 @@ quit if the tool launched it.
 | `leastdrag.sh [monitor]` | Beside such a window: the divider should follow a drag and stay where it's left, and dragging the neighbour across it should swap them once. |
 | `tabs.sh [monitor] [other\|same] [n] [extra]` | New tabs in a tab group that shares a column (with `extra` more windows on the screen): the group should keep its slot and the column its halves. |
 | `dragslow.sh [n] [other\|same] [x] [y]` | A slow-redraw window dragged from the laptop to the left screen: it should end in a tile there, not where it was let go. |
+| `rowdown.sh [n]` | Claude's window (Electron) sent from the right half of the left screen to its bottom row: it should never drop onto the laptop screen below. |
 
 ## Reading a `matrix.py` log
 
@@ -58,3 +59,9 @@ and restart AeroSpace. It then appends a line to that file for each decision tha
 rebuilt (`arrange`), a window corrected after a slide (`look`, `retry`), a minimum size learned (`least-size`), a
 divider moved with the mouse (`divider`), a tab's tile handed on (`statuses`, `take tile`, `tab hand-over`). Delete the
 file and restart to turn it off. The window numbers are the ones `wins` prints.
+
+
+Known, and reported by the walk now and then as `unknown to AeroSpace` after `switch to tab`: a tab brought forward by
+its app while another window has focus isn't always noticed until the next event (AeroSpace hears nothing, or looks
+before the app has swapped the windows over). The new tab is already in the group's tile, so nothing is out of place
+on screen; AeroSpace's list of windows is behind until then. A tab switched by a click or a key isn't affected.

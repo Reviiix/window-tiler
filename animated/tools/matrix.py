@@ -221,10 +221,12 @@ class Run:
                 detail = ', '.join(f"{i}({self.mine.get(i, {}).get('kind', t[i]['app'])}) at {tuple(int(v) for v in b[i]['rect'])}" for i in unmatched) + \
                     f" | free tiles {[tuple(int(v) for v in x) for x in left]}"
             # a screen re-arranged by hand (move left/right/up/down) keeps that arrangement while it has the same windows
+            # (a tab group counts as one, whichever of its tabs is in front)
+            keys = frozenset(self.mine.get(i, {}).get('group', i) for i in ids)
             if ok:
                 self.manual.pop(mon, None)
-            elif (label.startswith('move ') and 'monitor' not in label) or (mon in self.manual and frozenset(ids) <= self.manual[mon]):
-                self.manual[mon] = frozenset(ids)
+            elif (label.startswith('move ') and 'monitor' not in label) or (mon in self.manual and keys <= self.manual[mon]):
+                self.manual[mon] = keys
             else:
                 bad.append(f'mon{mon} n={len(ids)}: {detail}')
         # one of my windows that should be visible but isn't anywhere on a screen
