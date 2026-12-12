@@ -1,0 +1,134 @@
+name: Bug report
+description: Something about window movement, tiling or layout looked or behaved wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The more of this there is, the less guessing. The two things that help most are a **screen recording** and the
+        **report** from step 2 below, ideally taken with the debug log on while the bug happened.
+
+        1. If you can make it happen again, first turn the debug log on: `touch ~/.window-tiler.log`, then restart
+           Window Tiler (menu bar icon > Quit, then open it again). Make the bug happen.
+        2. Straight afterwards run `animated/tools/report.sh | pbcopy` from the repository and paste the result in
+           **Report** below. It lists the screens, every window (app, layout, screen, frame), the config, and the
+           last lines of the debug log. Window titles are left out unless you add `--titles`.
+        3. Delete `~/.window-tiler.log` and restart again when you're done, to turn the log off.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, as precisely as you can. Which window, where it was, where it went, how it looked.
+      placeholder: e.g. Dragging Brave from the left half of the right screen to the right half, it stopped following the pointer about halfway, then jumped.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should have happened
+      placeholder: e.g. Brave follows the pointer the whole way and swaps places with the window on the right.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen
+      description: Starting from what was on screen. Include anything you did just before (a tab closed, a screen woken, an app restarted).
+      placeholder: |
+        1. Right screen: Brave on the left half, Fork on the right half.
+        2. Press on Brave's title bar and drag right, slowly.
+        3. Halfway across...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often
+      options:
+        - Every time
+        - Most times
+        - Sometimes
+        - Once so far
+    validations:
+      required: true
+
+  - type: input
+    id: apps
+    attributes:
+      label: Apps involved
+      description: The app whose window misbehaved, and any others on that screen. Say if it uses tabs (Fork, Finder, Terminal) or is a browser or Electron app (Brave, Claude, Slack, VS Code).
+      placeholder: e.g. Brave (two tabs), Fork
+    validations:
+      required: true
+
+  - type: dropdown
+    id: screens
+    attributes:
+      label: Screen(s)
+      multiple: true
+      options:
+        - Left screen
+        - Laptop screen
+        - Right screen
+        - Moving between screens
+    validations:
+      required: true
+
+  - type: dropdown
+    id: trigger
+    attributes:
+      label: What set it off
+      multiple: true
+      options:
+        - Dragging a window with the mouse
+        - Resizing a window or a divider with the mouse
+        - Clicking (a window, a tab, the Dock, a close button)
+        - A keyboard shortcut (which one in Steps)
+        - Opening a window or tab
+        - Closing a window or tab
+        - Minimising or restoring a window
+        - Full screen (macOS green button, a video, or ctrl-alt-f)
+        - Hiding or showing an app
+        - An app starting or quitting
+        - Nothing I did (it happened by itself)
+    validations:
+      required: true
+
+  - type: textarea
+    id: recording
+    attributes:
+      label: Screen recording
+      description: |
+        Drag a recording in here (cmd-shift-5 > Record Selected Portion is enough). Slow motion helps for anything quick:
+        a 240 fps recording is fine. GitHub takes videos up to 10 MB (100 MB on paid plans), so trim it to the moment.
+    validations:
+      required: false
+
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: Output of `animated/tools/report.sh` (see the top of this form). Paste it as it is; it's already formatted.
+    validations:
+      required: false
+
+  - type: input
+    id: when
+    attributes:
+      label: When it happened
+      description: The time, if you know it, so the log lines from that moment can be found.
+      placeholder: e.g. 14:32, or "just before running the report"
+    validations:
+      required: false
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: Anything that seemed related, even if unsure (it started after an update, only with one app, only after waking from sleep).
+    validations:
+      required: false
