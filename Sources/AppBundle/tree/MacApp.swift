@@ -40,7 +40,13 @@ final class MacApp: AbstractApp {
         self.axApp = .init(axApp)
         self.pid = nsApp.processIdentifier
         self.rawAppBundleId = nsApp.bundleIdentifier
-        self.appId = nsApp.bundleIdentifier.flatMap { KnownBundleId.init(rawValue: $0) }
+        // Frame animation patch: a browser's installed web apps (YouTube, YouTube Music) run under ids of their own, but
+        // their windows are the browser's and need the same handling (picture-in-picture, the tab-drag exemptions).
+        self.appId = nsApp.bundleIdentifier.flatMap { id in
+            KnownBundleId(rawValue: id)
+                ?? (id.hasPrefix("com.brave.Browser.app.") ? .braveBrowser : nil)
+                ?? (id.hasPrefix("com.google.Chrome.app.") ? .chrome : nil)
+        }
         assert(!axSubscriptions.isEmpty)
         self.appAxSubscriptions = .init(axSubscriptions)
         self.thread = thread
