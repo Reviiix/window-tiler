@@ -1,4 +1,4 @@
-// WisprFlow changes it's activationPolicy during runtime which confuses AeroSpace
+// WisprFlow changes it's activationPolicy during runtime which confuses Window Tiler
 // This first report is with one activationPolicy
 {
   "AXActivationPoint" : "<AXValue 0x600003dfe550> {value = x:-1.000000 y:1118.000000 type = kAXValueCGPointType}",
@@ -29,7 +29,7 @@
   "AXTitleUIElement" : null,
   "AXToolbarButton" : null,
   "AXZoomButton" : null,
-  "Aero.AXApp" : {
+  "Tiler.AXApp" : {
     "AXExtrasMenuBar" : "<AXUIElement 0x600003c2bb40> {pid=30586}",
     "AXFocusedUIElement" : null,
     "AXFocusedWindow" : null,
@@ -48,28 +48,28 @@
     "AXWindows" : [
       "AXUIElement(windowId_native=4379, title=\"Status\", role=\"AXWindow\", subrole=\"AXDialog\")"
     ],
-    "Aero.AxFailed" : "isWritable.AXFunctionRowTopLevelElements(failure), get.AXFrame(attributeUnsupported), isWritable.AXFrame(failure), get.AXFocusedUIElement(noValue), isWritable.AXExtrasMenuBar(failure), get.AXMainWindow(noValue), get.AXFocusedWindow(noValue), get.AXSize(attributeUnsupported), isWritable.AXSize(attributeUnsupported), get.AXPosition(attributeUnsupported), isWritable.AXPosition(attributeUnsupported)",
-    "Aero.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden",
-    "Aero.AxWritable" : "AXManualAccessibility, AXFrontmost"
+    "Tiler.AxFailed" : "isWritable.AXFunctionRowTopLevelElements(failure), get.AXFrame(attributeUnsupported), isWritable.AXFrame(failure), get.AXFocusedUIElement(noValue), isWritable.AXExtrasMenuBar(failure), get.AXMainWindow(noValue), get.AXFocusedWindow(noValue), get.AXSize(attributeUnsupported), isWritable.AXSize(attributeUnsupported), get.AXPosition(attributeUnsupported), isWritable.AXPosition(attributeUnsupported)",
+    "Tiler.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden",
+    "Tiler.AxWritable" : "AXManualAccessibility, AXFrontmost"
   },
-  "Aero.App.appBundleId" : "com.electron.wispr-flow",
-  "Aero.App.nsApp.activationPolicy" : "accessory",
-  "Aero.App.nsApp.appBundlePath" : "file:///Applications/Wispr%20Flow.app/",
-  "Aero.App.nsApp.execPath" : "file:///Applications/Wispr%20Flow.app/Contents/MacOS/Wispr%20Flow",
-  "Aero.App.pid" : 30586,
-  "Aero.App.version" : "1.6.7",
-  "Aero.App.versionShort" : "1.6.7",
-  "Aero.AxFailed" : "isWritable.AXFrame(failure), get.AXGrowArea(failure), get.AXMinimizeButton(noValue), get.AXCloseButton(noValue), isWritable.AXActivationPoint(failure), get.AXFullScreenButton(noValue), get.AXProxy(noValue), get.AXDefaultButton(noValue), get.AXTitleUIElement(noValue), get.AXCancelButton(noValue), get.AXZoomButton(noValue), get.AXToolbarButton(noValue)",
-  "Aero.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
-  "Aero.AxUiElementWindowType" : "popup",
-  "Aero.AxUiElementWindowType_isDialogHeuristic" : true,
-  "Aero.AxWritable" : "AXPosition, AXSections",
-  "Aero.windowId_native" : 4379,
-  "Aero.macOS.version" : "...",
-  "Aero.on-window-detected" : [
+  "Tiler.App.appBundleId" : "com.electron.wispr-flow",
+  "Tiler.App.nsApp.activationPolicy" : "accessory",
+  "Tiler.App.nsApp.appBundlePath" : "file:///Applications/Wispr%20Flow.app/",
+  "Tiler.App.nsApp.execPath" : "file:///Applications/Wispr%20Flow.app/Contents/MacOS/Wispr%20Flow",
+  "Tiler.App.pid" : 30586,
+  "Tiler.App.version" : "1.6.7",
+  "Tiler.App.versionShort" : "1.6.7",
+  "Tiler.AxFailed" : "isWritable.AXFrame(failure), get.AXGrowArea(failure), get.AXMinimizeButton(noValue), get.AXCloseButton(noValue), isWritable.AXActivationPoint(failure), get.AXFullScreenButton(noValue), get.AXProxy(noValue), get.AXDefaultButton(noValue), get.AXTitleUIElement(noValue), get.AXCancelButton(noValue), get.AXZoomButton(noValue), get.AXToolbarButton(noValue)",
+  "Tiler.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
+  "Tiler.AxUiElementWindowType" : "popup",
+  "Tiler.AxUiElementWindowType_isDialogHeuristic" : true,
+  "Tiler.AxWritable" : "AXPosition, AXSections",
+  "Tiler.windowId_native" : 4379,
+  "Tiler.macOS.version" : "...",
+  "Tiler.on-window-detected" : [
 
   ],
-  "Aero.treeNodeParent" : "Optional(AppBundle.FloatingWindowsContainer)",
-  "Aero.windowLevel" : 1000,
-  "Aero.workspace" : "..."
+  "Tiler.treeNodeParent" : "Optional(AppBundle.FloatingWindowsContainer)",
+  "Tiler.windowLevel" : 1000,
+  "Tiler.workspace" : "..."
 }

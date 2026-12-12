@@ -1,5 +1,5 @@
 // todo try to simplify these types
-public protocol ExitCode: RawRepresentable<Int32>, AeroAny, Sendable {
+public protocol ExitCode: RawRepresentable<Int32>, TilerAny, Sendable {
     static var fail: Self { get }
 }
 

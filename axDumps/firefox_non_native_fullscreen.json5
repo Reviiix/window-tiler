@@ -27,7 +27,7 @@
   "AXTitleUIElement" : null,
   "AXToolbarButton" : null,
   "AXZoomButton" : null,
-  "Aero.AXApp" : {
+  "Tiler.AXApp" : {
     "AXExtrasMenuBar" : null,
     "AXFocusedUIElement" : "AXUIElement(windowId_native=14384, title=\"YouTube Video Player in Full screen\", role=\"AXGroup\", subrole=\"AXApplicationGroup\")",
     "AXFocusedWindow" : "AXUIElement(windowId_native=14384, title=\"Поперечный - ПОП КУЛЬТУРА - YouTube\", role=\"AXWindow\", subrole=\"AXUnknown\")",
@@ -46,21 +46,21 @@
       "AXUIElement(windowId_native=14384, title=\"Поперечный - ПОП КУЛЬТУРА - YouTube\", role=\"AXWindow\", subrole=\"AXUnknown\")",
       "AXUIElement(windowId_native=13054, title=\"YouTube\", role=\"AXWindow\", subrole=\"AXStandardWindow\")"
     ],
-    "Aero.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden"
+    "Tiler.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden"
   },
-  "Aero.App.appBundleId" : "org.mozilla.firefox",
-  "Aero.App.nsApp.activationPolicy" : "regular",
-  "Aero.App.nsApp.execPath" : "file:///Applications/Firefox.app/Contents/MacOS/firefox",
-  "Aero.App.version" : "13725.4.14",
-  "Aero.App.versionShort" : "137.0.2",
-  "Aero.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
-  "Aero.windowId_native" : 14384,
-  "Aero.AxUiElementWindowType_isDialogHeuristic" : true,
-  "Aero.AxUiElementWindowType" : "dialog",
-  "Aero.on-window-detected" : [
+  "Tiler.App.appBundleId" : "org.mozilla.firefox",
+  "Tiler.App.nsApp.activationPolicy" : "regular",
+  "Tiler.App.nsApp.execPath" : "file:///Applications/Firefox.app/Contents/MacOS/firefox",
+  "Tiler.App.version" : "13725.4.14",
+  "Tiler.App.versionShort" : "137.0.2",
+  "Tiler.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
+  "Tiler.windowId_native" : 14384,
+  "Tiler.AxUiElementWindowType_isDialogHeuristic" : true,
+  "Tiler.AxUiElementWindowType" : "dialog",
+  "Tiler.on-window-detected" : [
 
   ],
-  "Aero.treeNodeParent" : "AppBundle.Workspace",
-  "Aero.windowLevel" : "normalWindow",
-  "Aero.workspace" : "W"
+  "Tiler.treeNodeParent" : "AppBundle.Workspace",
+  "Tiler.windowLevel" : "normalWindow",
+  "Tiler.workspace" : "W"
 }

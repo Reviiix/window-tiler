@@ -9,7 +9,7 @@
     "AXTitle" : "Cancel",
     "AXTopLevelUIElement" : "AXUIElement(windowId_native=18884, title=\"Archive Utility\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
     "AXWindow" : "AXUIElement(windowId_native=18884, title=\"Archive Utility\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
-    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription"
+    "Tiler.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription"
   },
   "AXCloseButton" : {
     "AXEnabled" : 0,
@@ -19,8 +19,8 @@
     "AXTitle" : null,
     "AXTopLevelUIElement" : "AXUIElement(windowId_native=18884, title=\"Archive Utility\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
     "AXWindow" : "AXUIElement(windowId_native=18884, title=\"Archive Utility\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
-    "Aero.AxFailed" : "get.AXTitle(noValue)",
-    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription, AXEdited"
+    "Tiler.AxFailed" : "get.AXTitle(noValue)",
+    "Tiler.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription, AXEdited"
   },
   "AXDefaultButton" : null,
   "AXDocument" : null,
@@ -39,8 +39,8 @@
     "AXTitle" : null,
     "AXTopLevelUIElement" : "AXUIElement(windowId_native=18884, title=\"Archive Utility\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
     "AXWindow" : "AXUIElement(windowId_native=18884, title=\"Archive Utility\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
-    "Aero.AxFailed" : "get.AXTitle(noValue)",
-    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription"
+    "Tiler.AxFailed" : "get.AXTitle(noValue)",
+    "Tiler.AxIgnored" : "AXFrame, AXSize, AXFocused, AXHelp, AXPosition, AXRoleDescription"
   },
   "AXMinimized" : 0,
   "AXModal" : 0,
@@ -62,10 +62,10 @@
     "AXTitle" : null,
     "AXTopLevelUIElement" : "AXUIElement(windowId_native=18884, title=\"Archive Utility\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
     "AXWindow" : "AXUIElement(windowId_native=18884, title=\"Archive Utility\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
-    "Aero.AxFailed" : "get.AXTitle(noValue)",
-    "Aero.AxIgnored" : "AXFrame, AXSize, AXFocused, AXChildren, AXHelp, AXPosition, AXRoleDescription"
+    "Tiler.AxFailed" : "get.AXTitle(noValue)",
+    "Tiler.AxIgnored" : "AXFrame, AXSize, AXFocused, AXChildren, AXHelp, AXPosition, AXRoleDescription"
   },
-  "Aero.AXApp" : {
+  "Tiler.AXApp" : {
     "AXExtrasMenuBar" : null,
     "AXFocusedUIElement" : "AXUIElement(windowId_native=18884, title=\"Archive Utility\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
     "AXFocusedWindow" : "AXUIElement(windowId_native=18884, title=\"Archive Utility\", role=\"AXWindow\", subrole=\"AXStandardWindow\")",
@@ -83,28 +83,28 @@
     "AXWindows" : [
       "AXUIElement(windowId_native=18884, title=\"Archive Utility\", role=\"AXWindow\", subrole=\"AXStandardWindow\")"
     ],
-    "Aero.AxFailed" : "isWritable.AXFunctionRowTopLevelElements(failure), get.AXFrame(attributeUnsupported), isWritable.AXFrame(failure), get.AXExtrasMenuBar(noValue), isWritable.AXExtrasMenuBar(failure), get.AXSize(attributeUnsupported), isWritable.AXSize(attributeUnsupported), get.AXPosition(attributeUnsupported), isWritable.AXPosition(attributeUnsupported)",
-    "Aero.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden",
-    "Aero.AxWritable" : "AXFrontmost"
+    "Tiler.AxFailed" : "isWritable.AXFunctionRowTopLevelElements(failure), get.AXFrame(attributeUnsupported), isWritable.AXFrame(failure), get.AXExtrasMenuBar(noValue), isWritable.AXExtrasMenuBar(failure), get.AXSize(attributeUnsupported), isWritable.AXSize(attributeUnsupported), get.AXPosition(attributeUnsupported), isWritable.AXPosition(attributeUnsupported)",
+    "Tiler.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden",
+    "Tiler.AxWritable" : "AXFrontmost"
   },
-  "Aero.App.appBundleId" : "com.apple.archiveutility",
-  "Aero.App.nsApp.activationPolicy" : "regular",
-  "Aero.App.nsApp.appBundlePath" : "file:///System/Library/CoreServices/Applications/Archive%20Utility.app/",
-  "Aero.App.nsApp.execPath" : "file:///System/Library/CoreServices/Applications/Archive%20Utility.app/Contents/MacOS/Archive%20Utility",
-  "Aero.App.pid" : 80674,
-  "Aero.App.version" : "176",
-  "Aero.App.versionShort" : "10.15",
-  "Aero.AxFailed" : "isWritable.AXFrame(failure), get.AXGrowArea(failure), get.AXDocument(noValue), get.AXSections(attributeUnsupported), isWritable.AXActivationPoint(failure), get.AXFullScreenButton(noValue), get.AXProxy(noValue), get.AXDefaultButton(noValue), get.AXToolbarButton(noValue)",
-  "Aero.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
-  "Aero.AxUiElementWindowType" : "dialog",
-  "Aero.AxUiElementWindowType_isDialogHeuristic" : true,
-  "Aero.AxWritable" : "AXPosition, AXSections, AXMain, AXMinimized, AXSize",
-  "Aero.windowId_native" : 18884,
-  "Aero.macOS.version" : "Version 26.5.1 (Build 25F80)",
-  "Aero.on-window-detected" : [
+  "Tiler.App.appBundleId" : "com.apple.archiveutility",
+  "Tiler.App.nsApp.activationPolicy" : "regular",
+  "Tiler.App.nsApp.appBundlePath" : "file:///System/Library/CoreServices/Applications/Archive%20Utility.app/",
+  "Tiler.App.nsApp.execPath" : "file:///System/Library/CoreServices/Applications/Archive%20Utility.app/Contents/MacOS/Archive%20Utility",
+  "Tiler.App.pid" : 80674,
+  "Tiler.App.version" : "176",
+  "Tiler.App.versionShort" : "10.15",
+  "Tiler.AxFailed" : "isWritable.AXFrame(failure), get.AXGrowArea(failure), get.AXDocument(noValue), get.AXSections(attributeUnsupported), isWritable.AXActivationPoint(failure), get.AXFullScreenButton(noValue), get.AXProxy(noValue), get.AXDefaultButton(noValue), get.AXToolbarButton(noValue)",
+  "Tiler.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
+  "Tiler.AxUiElementWindowType" : "dialog",
+  "Tiler.AxUiElementWindowType_isDialogHeuristic" : true,
+  "Tiler.AxWritable" : "AXPosition, AXSections, AXMain, AXMinimized, AXSize",
+  "Tiler.windowId_native" : 18884,
+  "Tiler.macOS.version" : "Version 26.5.1 (Build 25F80)",
+  "Tiler.on-window-detected" : [
 
   ],
-  "Aero.treeNodeParent" : "Optional(AppBundle.FloatingWindowsContainer)",
-  "Aero.windowLevel" : "normalWindow",
-  "Aero.workspace" : "M"
+  "Tiler.treeNodeParent" : "Optional(AppBundle.FloatingWindowsContainer)",
+  "Tiler.windowLevel" : "normalWindow",
+  "Tiler.workspace" : "M"
 }

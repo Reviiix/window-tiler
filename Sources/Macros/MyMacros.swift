@@ -5,7 +5,7 @@ import Foundation
 // https://github.com/swiftlang/swift-syntax
 // https://github.com/swiftlang/swift-syntax/issues/2421
 @main
-struct AeroSpaceMacrosPlugin {
+struct WindowTilerMacrosPlugin {
     static func main() throws {
         while let request = try readMessage() {
             try writeMessage(response(for: JSONDecoder().decode(HostToPluginMessage.self, from: request)))

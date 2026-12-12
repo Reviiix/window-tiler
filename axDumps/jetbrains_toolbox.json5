@@ -27,7 +27,7 @@
   "AXTitleUIElement" : null,
   "AXToolbarButton" : null,
   "AXZoomButton" : null,
-  "Aero.AXApp" : {
+  "Tiler.AXApp" : {
     "AXExtrasMenuBar" : "<AXUIElement 0xca6d33ab0> {pid=75306}",
     "AXFocusedUIElement" : "<AXUIElement 0xca6d33ab0> {pid=75306}",
     "AXFocusedWindow" : "AXUIElement(windowId_native=18676, title=\"Toolbox\", role=\"AXWindow\", subrole=\"AXSystemDialog\")",
@@ -45,28 +45,28 @@
     "AXWindows" : [
       "AXUIElement(windowId_native=18676, title=\"Toolbox\", role=\"AXWindow\", subrole=\"AXSystemDialog\")"
     ],
-    "Aero.AxFailed" : "isWritable.AXFunctionRowTopLevelElements(failure), get.AXFrame(attributeUnsupported), isWritable.AXFrame(failure), isWritable.AXExtrasMenuBar(failure), get.AXSize(attributeUnsupported), isWritable.AXSize(attributeUnsupported), get.AXPosition(attributeUnsupported), isWritable.AXPosition(attributeUnsupported)",
-    "Aero.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden",
-    "Aero.AxWritable" : "AXFrontmost"
+    "Tiler.AxFailed" : "isWritable.AXFunctionRowTopLevelElements(failure), get.AXFrame(attributeUnsupported), isWritable.AXFrame(failure), isWritable.AXExtrasMenuBar(failure), get.AXSize(attributeUnsupported), isWritable.AXSize(attributeUnsupported), get.AXPosition(attributeUnsupported), isWritable.AXPosition(attributeUnsupported)",
+    "Tiler.AxIgnored" : "AXChildren, AXChildrenInNavigationOrder, AXEnhancedUserInterface, AXPreferredLanguage, AXRoleDescription, AXHidden",
+    "Tiler.AxWritable" : "AXFrontmost"
   },
-  "Aero.App.appBundleId" : "com.jetbrains.toolbox",
-  "Aero.App.nsApp.activationPolicy" : "accessory",
-  "Aero.App.nsApp.appBundlePath" : "file:///Applications/JetBrains%20Toolbox.app/",
-  "Aero.App.nsApp.execPath" : "file:///Applications/JetBrains%20Toolbox.app/Contents/MacOS/jetbrains-toolbox",
-  "Aero.App.pid" : 75306,
-  "Aero.App.version" : "3.5.0.84344",
-  "Aero.App.versionShort" : "3.5.0.84344",
-  "Aero.AxFailed" : "isWritable.AXFrame(failure), get.AXGrowArea(failure), get.AXMinimizeButton(noValue), get.AXDocument(noValue), get.AXCloseButton(noValue), isWritable.AXActivationPoint(failure), get.AXFullScreenButton(noValue), get.AXProxy(noValue), get.AXDefaultButton(noValue), get.AXTitleUIElement(noValue), get.AXCancelButton(noValue), get.AXZoomButton(noValue), get.AXToolbarButton(noValue)",
-  "Aero.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
-  "Aero.AxUiElementWindowType" : "popup",
-  "Aero.AxUiElementWindowType_isDialogHeuristic" : true,
-  "Aero.AxWritable" : "AXPosition, AXSections, AXMain",
-  "Aero.windowId_native" : 18676,
-  "Aero.macOS.version" : "Version 26.5.1 (Build 25F80)",
-  "Aero.on-window-detected" : [
+  "Tiler.App.appBundleId" : "com.jetbrains.toolbox",
+  "Tiler.App.nsApp.activationPolicy" : "accessory",
+  "Tiler.App.nsApp.appBundlePath" : "file:///Applications/JetBrains%20Toolbox.app/",
+  "Tiler.App.nsApp.execPath" : "file:///Applications/JetBrains%20Toolbox.app/Contents/MacOS/jetbrains-toolbox",
+  "Tiler.App.pid" : 75306,
+  "Tiler.App.version" : "3.5.0.84344",
+  "Tiler.App.versionShort" : "3.5.0.84344",
+  "Tiler.AxFailed" : "isWritable.AXFrame(failure), get.AXGrowArea(failure), get.AXMinimizeButton(noValue), get.AXDocument(noValue), get.AXCloseButton(noValue), isWritable.AXActivationPoint(failure), get.AXFullScreenButton(noValue), get.AXProxy(noValue), get.AXDefaultButton(noValue), get.AXTitleUIElement(noValue), get.AXCancelButton(noValue), get.AXZoomButton(noValue), get.AXToolbarButton(noValue)",
+  "Tiler.AxIgnored" : "AXChildrenInNavigationOrder, AXChildren, AXRoleDescription",
+  "Tiler.AxUiElementWindowType" : "popup",
+  "Tiler.AxUiElementWindowType_isDialogHeuristic" : true,
+  "Tiler.AxWritable" : "AXPosition, AXSections, AXMain",
+  "Tiler.windowId_native" : 18676,
+  "Tiler.macOS.version" : "Version 26.5.1 (Build 25F80)",
+  "Tiler.on-window-detected" : [
 
   ],
-  "Aero.treeNodeParent" : "Optional(AppBundle.MacosPopupWindowsContainer)",
-  "Aero.windowLevel" : 101,
-  "Aero.workspace" : null
+  "Tiler.treeNodeParent" : "Optional(AppBundle.MacosPopupWindowsContainer)",
+  "Tiler.windowLevel" : 101,
+  "Tiler.workspace" : null
 }

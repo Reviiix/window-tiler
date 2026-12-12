@@ -1,0 +1,24 @@
+= window-tiler(1)
+include::util/man-attributes.adoc[]
+:manname: window-tiler
+:manpurpose: i3-like tiling window manager for macOS
+
+== Synopsis
+[verse]
+window-tiler [-h|--help] [-v|--version] <subcommand> [<subcommand-options>...] [<subcommand-arguments>...]
+
+== Description
+
+Window Tiler is an i3-like tiling window manager for macOS
+
+*window-tiler* command line program is used to manipulate Window Tiler and query its state.
+
+See link:commands.html for available <subcommand> options
+
+See each <subcommand> individual man page for <subcommand-options> and <subcommand-arguments>
+
+== Options
+
+-h, --help:: Print help
+
+include::util/man-footer.adoc[]

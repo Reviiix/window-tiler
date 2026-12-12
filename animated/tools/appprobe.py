@@ -2,7 +2,7 @@
 """appprobe.py [app names...]: how real apps take to being tiled.
 
 Launches each named app that isn't already running (never one that is), next to test windows on the laptop screen,
-and records what AeroSpace did with its window in a half tile and in a quarter tile: tiled or floating, the size it
+and records what Window Tiler did with its window in a half tile and in a quarter tile: tiled or floating, the size it
 ended up, whether it overhangs its tile or the screen. Then quits the app. Results go to runs/appprobe-<stamp>.txt.
 """
 import os, sys, time, subprocess
@@ -44,14 +44,14 @@ def main():
         print(s, flush=True); out.write(s + '\n'); out.flush()
     vis = m.screens()[MON - 1]['visible']
     app = m.App('tprobe', run_dir)
-    m.aero('focus-monitor', str(MON))
+    m.tiler('focus-monitor', str(MON))
     first = app.send('open').split()[1]
     time.sleep(1.2)
     log(f'laptop tiles: half 736x857, quarter 736x424 (visible {tuple(int(v) for v in vis)})')
     for name in names:
         if running(name):
             log(f'{name:22} | already running: left alone'); continue
-        m.aero('focus', '--window-id', first)
+        m.tiler('focus', '--window-id', first)
         subprocess.run(['open', '-a', name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         end = time.time() + 8
         while time.time() < end and not windows_of(name):

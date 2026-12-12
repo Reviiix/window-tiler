@@ -56,7 +56,7 @@ struct DebugWindowsCommand: Command {
                     """
                     Debug windows session has started
                     1. Focus the problematic window
-                    2. Run 'aerospace debug-windows' once again to finish the session and get the results
+                    2. Run 'window-tiler debug-windows' once again to finish the session and get the results
                     """,
                 )
                 // Make sure that the Terminal window that started the recording is recorded first
@@ -92,39 +92,39 @@ private func dumpWindowDebugInfo(_ window: Window, _ nativeWindowId: UInt32, _ c
 
     let windowLevel = try await window.getWindowLevel(cm)
     let windowLevelJson = windowLevel?.toJson() ?? .null
-    result["Aero.windowLevel"] = windowLevelJson
-    result["Aero.windowId_opaque"] = .string(window.windowId.description)
-    result["Aero.windowId_native"] = .int(nativeWindowId)
-    result["Aero.workspace"] = .stringOrNull(window.nodeWorkspace?.name)
-    result["Aero.treeNodeParent"] = .string(String(describing: window.parent))
-    result["Aero.macOS.version"] = .string(ProcessInfo().operatingSystemVersionString) // because built-in apps might behave differently depending on the OS version
-    result["Aero.App.appBundleId"] = .stringOrNull(window.app.rawAppBundleId)
-    result["Aero.App.pid"] = .int(Int(window.app.pid))
-    result["Aero.App.versionShort"] = .stringOrNull(appInfoDic["CFBundleShortVersionString"] as? String)
-    result["Aero.App.version"] = .stringOrNull(appInfoDic["CFBundleVersion"] as? String)
-    result["Aero.App.nsApp.activationPolicy"] = .string(window.macApp.nsApp.activationPolicy.prettyDescription)
-    result["Aero.App.nsApp.execPath"] = .stringOrNull(window.macApp.nsApp.executableURL?.description)
-    result["Aero.App.nsApp.appBundlePath"] = .stringOrNull(window.macApp.nsApp.bundleURL?.description)
-    result["Aero.AXApp"] = .dict(try await window.macApp.dumpAppAxInfo(cm))
+    result["Tiler.windowLevel"] = windowLevelJson
+    result["Tiler.windowId_opaque"] = .string(window.windowId.description)
+    result["Tiler.windowId_native"] = .int(nativeWindowId)
+    result["Tiler.workspace"] = .stringOrNull(window.nodeWorkspace?.name)
+    result["Tiler.treeNodeParent"] = .string(String(describing: window.parent))
+    result["Tiler.macOS.version"] = .string(ProcessInfo().operatingSystemVersionString) // because built-in apps might behave differently depending on the OS version
+    result["Tiler.App.appBundleId"] = .stringOrNull(window.app.rawAppBundleId)
+    result["Tiler.App.pid"] = .int(Int(window.app.pid))
+    result["Tiler.App.versionShort"] = .stringOrNull(appInfoDic["CFBundleShortVersionString"] as? String)
+    result["Tiler.App.version"] = .stringOrNull(appInfoDic["CFBundleVersion"] as? String)
+    result["Tiler.App.nsApp.activationPolicy"] = .string(window.macApp.nsApp.activationPolicy.prettyDescription)
+    result["Tiler.App.nsApp.execPath"] = .stringOrNull(window.macApp.nsApp.executableURL?.description)
+    result["Tiler.App.nsApp.appBundlePath"] = .stringOrNull(window.macApp.nsApp.bundleURL?.description)
+    result["Tiler.AXApp"] = .dict(try await window.macApp.dumpAppAxInfo(cm))
 
     let isDialog = try await window.isDialogHeuristic(windowLevel, cm)
     let isWindow = try await window.isWindowHeuristic(windowLevel, cm)
     switch (isWindow, isDialog) {
         case (.succ(let isWindow), .succ(let isDialog)):
-            result["Aero.AxUiElementWindowType"] = .string(AxUiElementWindowType.new(isWindow: isWindow, isDialog: { isDialog }).rawValue)
-            result["Aero.AxUiElementWindowType_isDialogHeuristic"] = .bool(isDialog)
+            result["Tiler.AxUiElementWindowType"] = .string(AxUiElementWindowType.new(isWindow: isWindow, isDialog: { isDialog }).rawValue)
+            result["Tiler.AxUiElementWindowType_isDialogHeuristic"] = .bool(isDialog)
         case (.timeout, _), (_, .timeout):
-            result["Aero.AxUiElementWindowType"] = .string("timeout")
-            result["Aero.AxUiElementWindowType_isDialogHeuristic"] = .string("timeout")
+            result["Tiler.AxUiElementWindowType"] = .string("timeout")
+            result["Tiler.AxUiElementWindowType_isDialogHeuristic"] = .string("timeout")
     }
 
     var matchingCallbacks: [Json] = []
     for callback in config.onWindowDetected where await callback.matches(window) {
         matchingCallbacks.append(callback.debugJson)
     }
-    result["Aero.on-window-detected"] = .array(matchingCallbacks)
+    result["Tiler.on-window-detected"] = .array(matchingCallbacks)
 
-    return JSONEncoder.aeroSpaceDefault.encodeToString(result).prettyDescription
+    return JSONEncoder.windowTilerDefault.encodeToString(result).prettyDescription
         .prefixLines(with: "\(window.app.rawAppBundleId ?? "nil-bundle-id").\(window.windowId) ||| ")
 }
 
