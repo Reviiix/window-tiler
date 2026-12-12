@@ -38,6 +38,12 @@ extension TreeNode {
                     window.layoutFloatingWindow(context, windowRect)
                 }
             case .window(let window):
+                // Frame animation patch: in macOS full screen it keeps its tile, and nothing is written to it.
+                if window.isNativeFullscreenInTile {
+                    lastAppliedLayoutVirtualRect = virtual
+                    lastAppliedLayoutPhysicalRect = physicalRect
+                    return
+                }
                 if window.windowId != currentlyManipulatedWithMouseWindowId {
                     lastAppliedLayoutVirtualRect = virtual
                     if window.isFullscreen && window == context.workspace.rootTilingContainer.mostRecentWindowRecursive {

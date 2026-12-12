@@ -50,7 +50,17 @@ import Common
         switch window.layoutReason {
             case .standard:
                 guard let parent = window.windowParentCases else { continue }
+                // Frame animation patch: a tiled window that goes into macOS full screen (a video) keeps its tile.
+                // Upstream takes it out of the tiles, so the windows behind it re-tiled to fill the gap, and when it
+                // came back it was a new window: the others moved again and it changed sides. Now nothing behind it
+                // moves and it comes back to where it was. It just isn't written to while it's away (layoutRecursive).
                 let isTiled = parent.kind == .tilingContainer
+                let staysInTile = isAutolayoutOn && isMacosFullscreen && isTiled
+                if window.isNativeFullscreenInTile != staysInTile {
+                    window.isNativeFullscreenInTile = staysInTile
+                    if staysInTile { (window as? MacWindow).map { $0.macApp.stopFrameAnimation($0.windowId) } }
+                }
+                if staysInTile { continue }
                 switch true {
                     case isMacosFullscreen:
                         window.layoutReason = .macos(prevParentKind: parent.kind)

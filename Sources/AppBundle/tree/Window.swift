@@ -6,6 +6,8 @@ open class Window: TreeNode, Hashable {
     let app: any AbstractApp
     var lastFloatingSize: CGSize?
     var isFullscreen: Bool = false
+    /// Frame animation patch: a tiled window that's in macOS full screen. It keeps its tile (see normalizeLayoutReason).
+    var isNativeFullscreenInTile: Bool = false
     var noOuterGapsInFullscreen: Bool = false
     var layoutReason: LayoutReason = .standard
     var lifeStatus: WindowLifeStatus = .alive

@@ -16,6 +16,7 @@ func showClosingStandIn(for window: MacWindow) {
     defer { windowsWithTileHandedOn.remove(window.windowId) }
     guard isAutolayoutOn, frameAnimationDuration > 0,
           !windowsWithTileHandedOn.contains(window.windowId),
+          !window.isNativeFullscreenInTile, // closed while in macOS full screen: its tile wasn't showing
           NSWorkspace.shared.frontmostApplication?.bundleIdentifier != lockScreenAppBundleId,
           window.parent is TilingContainer,
           let workspace = window.nodeWorkspace, workspace.isVisible,
