@@ -144,6 +144,9 @@ private func moveOverflowingNewWindows() {
             let wasFocused = window == globalFocus.windowOrNil
             if let target {
                 window.bind(to: target.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+                // It's a newcomer there, even if that's the screen it just left (which hasn't been laid out since):
+                // the shape is rebuilt around it rather than left with a third column.
+                tiledWindowsByWorkspace[target.name]?.remove(window.windowId)
             } else {
                 _ = window.bindAsFloatingWindow(to: workspace)
             }
