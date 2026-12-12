@@ -19,6 +19,8 @@ var isLeftMouseButtonDown: Bool { NSEvent.pressedMouseButtons == 1 }
 
 @MainActor
 func isManipulatedWithMouse(_ window: Window) async throws -> Bool {
+    // Frame animation patch: a window in macOS full screen keeps its tile, and nothing of its frame is the user's doing.
+    if window.isNativeFullscreenInTile { return false }
     let isCandidate = try await (!window.isHiddenInCorner && // Don't allow to resize/move windows of hidden workspaces
         isLeftMouseButtonDown &&
         (currentlyManipulatedWithMouseWindowId == nil || window.windowId == currentlyManipulatedWithMouseWindowId))
