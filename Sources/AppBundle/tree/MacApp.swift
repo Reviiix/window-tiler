@@ -806,7 +806,7 @@ final class WindowLeastSizes: @unchecked Sendable {
         }
     }
 
-    func forgetAll() { lock.withLock { sizes = [:] } }
+    func forget(pid: pid_t, id: UInt32) { lock.withLock { sizes[Self.key(pid, id)] = nil } }
 }
 
 final class AnimatingWindowRegistry: @unchecked Sendable {

@@ -108,7 +108,10 @@ func autolayoutWindowReturned(_ window: Window, to workspace: Workspace) {
 /// how the layout is reset by hand).
 @MainActor
 func autolayoutForgetShape(of workspace: Workspace) {
-    WindowLeastSizes.shared.forgetAll() // and what the windows were taken to need: found out again if it's still so
+    // And what this screen's windows were taken to need: found out again if it's still so.
+    for case let window as MacWindow in workspace.rootTilingContainer.allLeafWindowsRecursive {
+        if let id = window.macApp.nativeWindowId(of: window.windowId) { WindowLeastSizes.shared.forget(pid: window.macApp.pid, id: id) }
+    }
     tiledWindowsByWorkspace[workspace.name] = nil
 }
 
