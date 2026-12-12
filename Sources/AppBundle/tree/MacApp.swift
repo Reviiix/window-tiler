@@ -968,6 +968,8 @@ final class FrameAnimator {
     private var refusals: [UInt32: (shown: Rect, time: CFAbsoluteTime, tries: Int)] = [:]
     /// The tile a window was last asked into again because its size was a little out (see checkLater).
     private var smallSizeFixes: [UInt32: Rect] = [:]
+    /// Windows that were asked smaller first for a size a little too big, and came back the same size (see look).
+    private var windowsShrinkingFirstDidNothingFor: Set<UInt32> = []
     /// The late looks at a window that are still to come (checkLater): for which tile, which run of them it is, how
     /// often that run and the ones it took over from have corrected the window, and the size it had at the last look.
     private var checkChains: [UInt32: (target: Rect, run: Int, corrections: Int, lastSize: CGSize?)] = [:]
@@ -1110,13 +1112,14 @@ final class FrameAnimator {
         lastTargets[id] = nil
         refusals[id] = nil
         checkChains[id] = nil
+        smallSizeFixes[id] = nil
     }
 
     /// The window has closed: nothing about it is kept.
     func windowClosed(_ id: UInt32) {
         forget(id)
         parked.remove(id)
-        smallSizeFixes[id] = nil
+        windowsShrinkingFirstDidNothingFor.remove(id)
         stopTimerIfIdle()
     }
 
@@ -1481,24 +1484,39 @@ final class FrameAnimator {
                 // A window that's the right size but a few points out of place was put there by a frame its app
                 // applied late: no app has a reason to refuse a position. (A size that's a little out is left alone:
                 // that's an app snapping to a text grid.)
+                // Seen at its tile's size, it has nothing outstanding: the next time it's a little out it's asked again.
+                if actual.hasSize(of: target) { self.smallSizeFixes[id] = nil }
                 if actual.hasSize(of: target), !actual.isClose(to: target), !self.isOutOfTiles(window) {
                     self.correct(window, id: id, from: actual, to: target)
                 } else if !actual.hasSize(of: target), self.smallSizeFixes[id]?.isClose(to: target) != true, !self.isOutOfTiles(window) {
                     // A size that's a little out is usually an app's text grid, but it can be a frame that was
                     // applied late or cut short on the way. Asked for once more, late on, and then left.
-                    // A window that's a little too big isn't at a text grid (that stops short), and it reaches past
-                    // its tile, at the bottom of a screen past the screen's edge: sooner, and with a clearly smaller
-                    // size first, because a window poking past a screen edge refuses the size that just fits.
+                    // A window that's a little too big may be refusing the size that just fits, as a window poking
+                    // past a screen edge does: it's asked sooner, and for a clearly smaller size first. One that
+                    // reaches past the edge of its screen, always. Any other, until that's been seen to make no
+                    // difference to it: a window whose size snaps to the nearest step of a grid is a few points too
+                    // big in half its tiles, and would flinch 60 points smaller and back in each.
                     let isTooWide = actual.width > target.width + 4, isTooTall = actual.height > target.height + 4
-                    if delays.count <= (isTooWide || isTooTall ? 4 : 2) {
+                    let pokesOut = target.center.display.map { display in
+                        let screen = CGDisplayBounds(display)
+                        return actual.minX < screen.minX - 1 || actual.maxX > screen.maxX + 1 || actual.maxY > screen.maxY + 1
+                    } ?? false
+                    let shrinksFirst = (isTooWide || isTooTall) && (pokesOut || !self.windowsShrinkingFirstDidNothingFor.contains(id))
+                    if delays.count <= (shrinksFirst ? 4 : 2) {
                         self.smallSizeFixes[id] = target
-                        logAnimated("look window=\(id) size a little out: \(actual) asked again for \(target)")
-                        if isTooWide || isTooTall {
+                        logAnimated("look window=\(id) size a little out: \(actual) asked again for \(target)\(shrinksFirst ? ", smaller first" : "")")
+                        if shrinksFirst {
                             AnimatingWindowRegistry.shared.markFinished(pid: self.pid, id: id)
                             window.set(Ax.sizeAttr, CGSize(width: isTooWide ? max(100, target.width - 60) : actual.width,
                                                            height: isTooTall ? max(100, target.height - 60) : actual.height))
                         }
                         self.jump(window, target, id: id)
+                        // (An app answers with the size it has taken straight after a write.)
+                        if shrinksFirst, let after = getAxRect(window: window),
+                           abs(after.width - actual.width) <= 1, abs(after.height - actual.height) <= 1
+                        {
+                            self.windowsShrinkingFirstDidNothingFor.insert(id)
+                        }
                     }
                 }
                 // Fine for now, but some apps misplace the frame late: the later checks still run (a read is cheap).
