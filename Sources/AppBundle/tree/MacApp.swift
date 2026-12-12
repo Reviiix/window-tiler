@@ -535,6 +535,11 @@ final class MacApp: AbstractApp {
         var arrived: [MacWindow] = []
         for (windowId, lifeStatus) in statuses {
             guard let window = try await MacWindow.getOrRegister(windowId: windowId, macApp: self) else { continue }
+            // A tiled window going to the back is a tab making way for another: its slot is remembered, for a
+            // successor that only turns up after the screen has been laid out without it (autolayoutWindowReplaced).
+            if lifeStatus == .invisible, window.lifeStatus == .alive, window.parent is TilingContainer, let workspace = window.nodeWorkspace {
+                autolayoutRememberSlot(of: window, on: workspace)
+            }
             window.lifeStatus = lifeStatus
             if lifeStatus == .alive && !shownBefore.contains(windowId) && window.parent is TilingContainer { arrived.append(window) }
             if lifeStatus == .alive { windowsWithTileHandedOn.remove(windowId) } // shown again: its own close counts
