@@ -1493,6 +1493,11 @@ final class FrameAnimator {
                     Task { @MainActor in scheduleCancellableCompleteRefreshSession(.ax("windowLeastSize")) }
                     return
                 }
+                // Otherwise it's been asked twice and hasn't budged (a window at its largest, or one that can't
+                // shrink with no room left to give it): asking again changes nothing. It's still tried now and
+                // then (animate), in case its app was only busy.
+                logAnimated("look window=\(id) won't take its tile: at \(actual), tile \(target); left")
+                return
             }
             // An app that had a size cut down (Terminal, after crossing screens) ignores being asked for the size it
             // thinks it already has; asking for a different one first gets it to listen. Terminal rounds sizes to its
