@@ -609,6 +609,11 @@ final class MacApp: AbstractApp {
             scheduleRefreshForDemotedTabs()
         }
         autolayoutWindowReplaced(replaced.windowId, by: window.windowId)
+        // The room the group was found to need goes with the tile, if the new front tab is that big too: learnt
+        // afresh for each tab, the neighbour slid over the group and back on the first switch to every one.
+        if let old = nativeWindowId(of: replaced.windowId), let new = nativeWindowId(of: window.windowId), let shown = windowServerRect(new) {
+            WindowLeastSizes.shared.inherit(pid: pid, from: old, to: new, ifAtLeast: shown.size)
+        }
     }
 
     private var bgTabsScheduledForPrune: Set<UInt32> = []
@@ -819,6 +824,16 @@ final class WindowLeastSizes: @unchecked Sendable {
     }
 
     func forget(pid: pid_t, id: UInt32) { lock.withLock { sizes[Self.key(pid, id)] = nil } }
+
+    /// `new` takes over what's known of `old`, unless it has a limit of its own or is smaller than that right now.
+    func inherit(pid: pid_t, from old: UInt32, to new: UInt32, ifAtLeast shown: CGSize) {
+        lock.withLock {
+            guard let size = sizes[Self.key(pid, old)], sizes[Self.key(pid, new)] == nil,
+                  shown.width >= size.width - 1, shown.height >= size.height - 1
+            else { return }
+            sizes[Self.key(pid, new)] = size
+        }
+    }
 }
 
 final class AnimatingWindowRegistry: @unchecked Sendable {
