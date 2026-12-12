@@ -1585,6 +1585,21 @@ final class FrameAnimator {
             // Only what's too big is asked smaller: a window that's too big because it's at its minimum size refuses
             // that too, and doesn't flinch in the other direction.
             let isTooWide = actual.width > target.width + 24, isTooTall = actual.height > target.height + 24
+            // One that has ended up on the main screen while its tile is on another (see step: pulled under the menu
+            // bar there and cut to that screen's height) refuses every size where it is, and every position that
+            // leaves it reaching back onto the main screen, which at its present height its tile's does. It's first
+            // put clear of the main screen, at the top of its tile's own, where it takes its size.
+            if let display = target.center.display, display != CGMainDisplayID() {
+                let main = CGDisplayBounds(CGMainDisplayID())
+                let parked = CGRect(x: target.topLeftX, y: CGDisplayBounds(display).minY, width: actual.width, height: actual.height)
+                let isOnMain = CGRect(x: actual.topLeftX, y: actual.topLeftY, width: actual.width, height: actual.height).intersects(main)
+                let isTileOnMain = CGRect(x: target.topLeftX, y: target.topLeftY, width: target.width, height: target.height).intersects(main)
+                if isOnMain, !isTileOnMain, !parked.intersects(main) {
+                    logAnimated("correct window=\(id): on the main screen at \(actual), put clear of it first")
+                    AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
+                    window.set(Ax.topLeftCornerAttr, Point(x: parked.minX, y: parked.minY))
+                }
+            }
             if shrinksFirst, isTooWide || isTooTall {
                 AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
                 window.set(Ax.sizeAttr, CGSize(width: isTooWide ? max(100, target.width - 60) : actual.width,
