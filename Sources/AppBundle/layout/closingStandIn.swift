@@ -79,7 +79,8 @@ func showBackingPlateIfGrowingFromAnchor(under window: Window, from old: Rect?, 
     // The same test FrameAnimator makes (Animation.growsFromAnchor), on the tiles rather than the frames.
     let holdsRight = abs(new.maxX - old.maxX) + 0.5 < abs(new.minX - old.minX) && new.width > old.width + 0.5
     let holdsBottom = abs(new.maxY - old.maxY) + 0.5 < abs(new.minY - old.minY) && new.height > old.height + 0.5
-    guard holdsRight || holdsBottom else { return }
+    guard holdsRight || holdsBottom, !isLeftMouseButtonDown else { return } // not while a divider is being dragged
+    guard max(new.width - old.width, new.height - old.height) > 40 else { return }
     // Only where the window is staying put on its screen: the plate is for the edge that doesn't move.
     guard old.center.monitorApproximation.rect.topLeftCorner == new.center.monitorApproximation.rect.topLeftCorner else { return }
     let area = Rect(

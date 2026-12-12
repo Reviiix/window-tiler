@@ -873,13 +873,17 @@ final class FrameAnimator {
         // layout pass) costs one look at the window server instead of four writes to its app.
         var wasMovedAway = false
         if repeatsLastTarget, !wasParked, let shown = windowServerRect(id) {
-            if shown.isClose(to: target) { return }
+            if shown.isClose(to: target) {
+                refusals[id] = nil
+                return
+            }
             // Not where it was put. If it's exactly where the last try left it, the app won't take the frame (a
             // minimum size, Terminal's text grid): trying again changes nothing. A window that's a long way out is
-            // tried again a couple of times, in case the app was only busy.
+            // tried again, in case the app was only busy or dropped the frame (Brave), but less and less often: after
+            // 1 s, 2 s, 4 s and so on up to every 30 s, so an app that really won't take it isn't pestered.
             let now = CFAbsoluteTimeGetCurrent()
             if let last = refusals[id], last.shown.isClose(to: shown) {
-                let mayRetry = shown.isClearlyOff(from: target) && last.tries < 3 && now - last.time > 1
+                let mayRetry = shown.isClearlyOff(from: target) && now - last.time > min(30, pow(2, Double(last.tries - 1)))
                 if !mayRetry { return }
                 refusals[id] = (shown, now, last.tries + 1)
             } else {
@@ -896,15 +900,28 @@ final class FrameAnimator {
         } else if !repeatsLastTarget {
             refusals[id] = nil
         }
-        guard let from = animations[id]?.current ?? getAxRect(window: window) else { return stopTimerIfIdle() }
+        let wasRunning = animations[id] != nil
+        guard let from = animations[id]?.current ?? getAxRect(window: window) else {
+            // No answer (a busy app). Nothing was applied, so the next pass starts afresh rather than counting this
+            // as a frame the window was given.
+            lastTargets[id] = nil
+            refusals[id] = nil
+            return stopTimerIfIdle()
+        }
         // Already there (a window that was tiled before AeroSpace started, or one whose tile came back).
-        if animations[id] == nil, from.isClose(to: target), !wasParked { return }
+        if !wasRunning, from.isClose(to: target), !wasParked { return }
+        // A window that has just gone into macOS full screen or been minimised is still in the tiles until the next
+        // complete refresh notices. Writing its tile's frame to it now would fight the system's own animation.
+        if isOutOfTiles(window) {
+            forget(id)
+            return stopTimerIfIdle()
+        }
         guard !from.isClose(to: target), !wasParked, !repeatsLastTarget || wasMovedAway, from.isMostlyOnScreen,
               !isLeftMouseButtonPressed || slidesDuringDrag
         else {
-            if animations.removeValue(forKey: id) != nil { AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id) }
-            jump(window, target)
-            if !repeatsLastTarget { checkLater(window, id: id, target) }
+            animations[id] = nil
+            if wasRunning { jump(window, target, id: id) } else { correct(window, id: id, from: from, to: target) }
+            checkLater(window, id: id, target)
             stopTimerIfIdle()
             return
         }
@@ -934,15 +951,30 @@ final class FrameAnimator {
 
     /// Ends a running slide where it is (the window is going fullscreen, minimised or closed).
     func stop(_ id: UInt32) {
-        if animations.removeValue(forKey: id) != nil { AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id) }
+        forget(id)
         stopTimerIfIdle()
     }
 
-    /// Ends a running slide at its target (another frame change is about to be applied on top of it).
+    /// Drops everything known about a window's frame: its slide, and the tile it was last given, so the late checks
+    /// leave it alone and the next frame it's given is applied afresh.
+    private func forget(_ id: UInt32) {
+        if animations.removeValue(forKey: id) != nil { AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id) }
+        lastTargets[id] = nil
+        refusals[id] = nil
+    }
+
+    /// In macOS full screen, or minimised (or on its way there): not a window to write a tile's frame to.
+    private func isOutOfTiles(_ window: AXUIElement) -> Bool {
+        let (isFullscreen, isMinimized) = window.getMultiple(Ax.isFullscreenAttr, Ax.minimizedAttr)
+        return isFullscreen.valueOrNil == true || isMinimized.valueOrNil == true
+    }
+
+    /// Ends a running slide at its target (another frame change is about to be applied on top of it, or the user
+    /// pressed the mouse button).
     func finish(_ id: UInt32) {
         if let animation = animations.removeValue(forKey: id) {
-            jump(animation.window, animation.to)
-            AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
+            jump(animation.window, animation.to, id: id)
+            checkLater(animation.window, id: id, animation.to) // a window that's then parked is left alone: lastTargets is cleared
         }
         stopTimerIfIdle()
     }
@@ -1074,20 +1106,29 @@ final class FrameAnimator {
             if progress >= 1, animation.leapfrogs, let askedAt = animation.sizeAskedAt, stepStart - askedAt <= Self.sizeStuckTime {
                 continue // the last step but one hasn't shown yet
             }
-            if progress >= 1 {
+            // A slide that waits for each size to show takes steps as long as the app takes to redraw. With a slow
+            // app they'd be few and huge, the steady edge a third of the screen out; so a step only goes so far, and
+            // such a slide runs a little over time instead.
+            let leapLimit = max(120, 0.22 * max(abs(animation.to.topLeftX - animation.from.topLeftX), abs(animation.to.topLeftY - animation.from.topLeftY)))
+            let leapLeft = max(abs(animation.to.topLeftX - animation.current.topLeftX), abs(animation.to.topLeftY - animation.current.topLeftY))
+            if progress >= 1, !(animation.leapfrogs && leapLeft > leapLimit) {
                 animations[id] = nil
                 _ = try? setFrame(animation.window, animation.to.topLeftCorner, animation.to.size, RunLoopJob(.nonCancellable))
                 // Apps keep a window inside the screen it's on (Terminal): a size that only fits at the destination is
                 // cut down until the window gets there. Ask for it again once it's there.
                 if animation.isLongTrip { animation.window.set(Ax.sizeAttr, animation.to.size) }
                 AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
-                checkLater(animation.window, id: id, animation.to, delays: [0.08, 0.3, 0.6, 1.0])
+                checkLater(animation.window, id: id, animation.to, delays: [0.08, 0.3, 0.6, 1.0, 2.0])
                 continue
             }
             let eased = animation.easesIn
                 ? CGFloat(progress < 0.5 ? 4 * pow(progress, 3) : 1 - pow(-2 * progress + 2, 3) / 2) // ease-in-out cubic
                 : CGFloat(1 - pow(1 - progress, 3)) // ease-out cubic
-            let frame = animation.from.interpolated(to: animation.to, eased)
+            var frame = animation.from.interpolated(to: animation.to, eased)
+            if animation.leapfrogs {
+                let leap = max(abs(frame.topLeftX - animation.current.topLeftX), abs(frame.topLeftY - animation.current.topLeftY))
+                if leap > leapLimit { frame = animation.current.interpolated(to: frame, leapLimit / leap) }
+            }
             var updated = animation
             // A size and a position can't be written together, and they don't show up together either: a position
             // shows at once, a size about a frame later (the app redraws first). A slide that only moves or only
@@ -1186,10 +1227,18 @@ final class FrameAnimator {
                 return
             }
             guard actual.isClearlyOff(from: target) else {
+                // A window that's the right size but a few points out of place was put there by a frame its app
+                // applied late: no app has a reason to refuse a position. (A size that's a little out is left alone:
+                // that's an app snapping to a text grid.)
+                if actual.hasSize(of: target), !actual.isClose(to: target), !self.isOutOfTiles(window) {
+                    self.correct(window, id: id, from: actual, to: target)
+                }
                 // Fine for now, but some apps misplace the frame late: the later checks still run (a read is cheap).
                 self.checkLater(window, id: id, target, delays: Array(delays.dropFirst()))
                 return
             }
+            // Gone into full screen or minimised since: not ours to move any more.
+            if self.isOutOfTiles(window) { return self.forget(id) }
             // An app that had a size cut down (Terminal, after crossing screens) ignores being asked for the size it
             // thinks it already has; asking for a different one first gets it to listen. Terminal rounds sizes to its
             // character grid, so the difference has to be a few characters. Only a window that's too small was cut
@@ -1197,15 +1246,29 @@ final class FrameAnimator {
             if actual.width < target.width - 24 || actual.height < target.height - 24 {
                 window.set(Ax.sizeAttr, CGSize(width: max(100, target.width - 60), height: max(100, target.height - 60)))
             }
-            // The correction is AeroSpace's own doing: its notifications mustn't start another refresh.
-            AnimatingWindowRegistry.shared.markFinished(pid: self.pid, id: id)
-            self.jump(window, target)
+            self.correct(window, id: id, from: actual, to: target)
             self.checkLater(window, id: id, target, delays: Array(delays.dropFirst()))
         }
         CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .commonModes)
     }
 
-    private func jump(_ window: AXUIElement, _ target: Rect) {
+    /// Puts a window that's at `actual` into `target`, writing only what's wrong. An app that applies frames late
+    /// (some Chromium and Electron windows) can apply a size with the position the window had when the size was asked
+    /// for, undoing a move made in between; so a window that's already the right size is only moved, and a correction
+    /// that needed both settles on the next look at the latest.
+    private func correct(_ window: AXUIElement, id: UInt32, from actual: Rect, to target: Rect) {
+        if actual.hasSize(of: target) {
+            AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
+            window.set(Ax.topLeftCornerAttr, target.topLeftCorner)
+        } else {
+            jump(window, target, id: id)
+        }
+    }
+
+    /// `id`: the moves and resizes this causes are AeroSpace's own doing, and mustn't be read as the user dragging the
+    /// window (when the mouse button happens to be down) or start another refresh.
+    private func jump(_ window: AXUIElement, _ target: Rect, id: UInt32? = nil) {
+        if let id { AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id) }
         guard let app else { return }
         _ = try? disableAnimations(app: app, RunLoopJob(.nonCancellable)) {
             try setFrame(window, target.topLeftCorner, target.size, RunLoopJob(.nonCancellable))
@@ -1286,6 +1349,8 @@ private extension Point {
 }
 
 private extension Rect {
+    func hasSize(of other: Rect) -> Bool { abs(width - other.width) <= 1 && abs(height - other.height) <= 1 }
+
     func isClose(to other: Rect) -> Bool {
         abs(topLeftX - other.topLeftX) < 1 && abs(topLeftY - other.topLeftY) < 1 &&
             abs(width - other.width) < 1 && abs(height - other.height) < 1
