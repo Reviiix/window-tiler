@@ -48,7 +48,7 @@ public func dieT<T>(_ __message: String = "", fileId: MyFileId = #myFileId) -> T
             filenameIfConsoleApp: recursionDetectorDuringTermination
                 ? "aerospace-runtime-error-recursion.txt"
                 : "aerospace-runtime-error.txt",
-            title: "AeroSpace Runtime Error",
+            title: "Window Tiler Runtime Error",
             message: message,
         )
     }

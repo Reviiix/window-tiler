@@ -3,7 +3,7 @@
 # Drags the divider between them, then drags the plain window across the other, and prints the tiles after each.
 # The divider should follow the pointer and stay where it's left; the swap should happen once, not back and forth.
 cd ${0:A:h}; A=/tmp/tapp-$$; mkdir -p $A; cp bin/testapp $A/tldrag; ($A/tldrag $A/c $A/l >/dev/null 2>&1 &); sleep 1
-aerospace focus-monitor ${1:-2} 2>/dev/null; echo open >> $A/c; sleep 1; echo "open minw=875 minh=300" >> $A/c; sleep 4
+window-tiler focus-monitor ${1:-2} 2>/dev/null; echo open >> $A/c; sleep 1; echo "open minw=875 minh=300" >> $A/c; sleep 4
 show() { echo "-- $1"; ./bin/wins | grep tldrag | awk '{print "   ",$1": "$4,$5,$6,$7,"right="$4+$6}' | sort; }
 show "settled"
 set -- $(./bin/wins | grep tldrag | sort -n -k4 | awk 'NR==2 {print $4, $5, $6, $7}'); x=$1; y=$(($2 + $4 / 2))
