@@ -44,6 +44,7 @@ extension TreeNode {
                         lastAppliedLayoutPhysicalRect = nil
                         window.layoutFullscreen(context)
                     } else {
+                        showBackingPlateIfGrowingFromAnchor(under: window, from: lastAppliedLayoutPhysicalRect, to: physicalRect) // frame animation patch
                         lastAppliedLayoutPhysicalRect = physicalRect
                         window.isFullscreen = false
                         // Frame animation patch: a new window's first layout frame grows it into its tile.

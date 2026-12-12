@@ -57,3 +57,63 @@ func showClosingStandIn(for window: MacWindow) {
         standIn.orderOut(nil)
     })
 }
+
+// ---------- Backing plate ----------
+// A window that grows to the left or upwards (into the space a neighbour left) has to be moved first and resized
+// second, and its app shows the new size about a frame after the move. Until then the window stops short of the edge
+// it's holding, and whatever is behind shows through in a strip there: on every step, so it flickers (FrameAnimator
+// leapfrogs the steps to keep that down, but an app that's slow to resize, like Brave, still shows it). A plain plate
+// in the window's place, behind it, for as long as the slide lasts, turns a strip of bright wallpaper into a strip of
+// window-coloured background, which against a window of the same theme is next to nothing.
+
+@MainActor private var backingPlates: [OpaqueWindowId: NSWindow] = [:]
+private let backingPlateCornerRadius: CGFloat = 16
+
+@MainActor
+func showBackingPlateIfGrowingFromAnchor(under window: Window, from old: Rect?, to new: Rect) {
+    guard isAutolayoutOn, frameAnimationDuration > 0, let old, let window = window as? MacWindow,
+          let nativeId = window.macApp.nativeWindowId(of: window.windowId),
+          let mainScreenHeight = NSScreen.screens.first?.frame.height,
+          NSWorkspace.shared.frontmostApplication?.bundleIdentifier != lockScreenAppBundleId
+    else { return }
+    // The same test FrameAnimator makes (Animation.growsFromAnchor), on the tiles rather than the frames.
+    let holdsRight = abs(new.maxX - old.maxX) + 0.5 < abs(new.minX - old.minX) && new.width > old.width + 0.5
+    let holdsBottom = abs(new.maxY - old.maxY) + 0.5 < abs(new.minY - old.minY) && new.height > old.height + 0.5
+    guard holdsRight || holdsBottom else { return }
+    // Only where the window is staying put on its screen: the plate is for the edge that doesn't move.
+    guard old.center.monitorApproximation.rect.topLeftCorner == new.center.monitorApproximation.rect.topLeftCorner else { return }
+    let area = Rect(
+        topLeftX: min(old.minX, new.minX) + 1,
+        topLeftY: min(old.minY, new.minY) + 1,
+        width: max(old.maxX, new.maxX) - min(old.minX, new.minX) - 2,
+        height: max(old.maxY, new.maxY) - min(old.minY, new.minY) - 2,
+    )
+    let frame = NSRect(x: area.topLeftX, y: mainScreenHeight - area.topLeftY - area.height, width: area.width, height: area.height)
+    backingPlates.removeValue(forKey: window.windowId)?.orderOut(nil)
+    let plate = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    plate.isReleasedWhenClosed = false
+    plate.isOpaque = false
+    plate.backgroundColor = .clear
+    plate.hasShadow = false
+    plate.ignoresMouseEvents = true
+    plate.level = .normal
+    plate.collectionBehavior = [.transient, .ignoresCycle]
+    let view = NSView(frame: NSRect(origin: .zero, size: frame.size))
+    view.wantsLayer = true
+    let isDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    view.layer?.backgroundColor = NSColor(white: isDark ? 0.12 : 0.93, alpha: 1).cgColor
+    view.layer?.cornerRadius = backingPlateCornerRadius
+    view.layer?.cornerCurve = .continuous
+    plate.contentView = view
+    plate.order(.below, relativeTo: Int(nativeId))
+    backingPlates[window.windowId] = plate
+    let windowId = window.windowId
+    // The slide, the wait for its last size, and a little over.
+    Task.startUnstructured { @MainActor in
+        try? await Task.sleep(for: .milliseconds(Int(frameAnimationDuration * 1000) + 220))
+        guard backingPlates[windowId] === plate else { return }
+        backingPlates[windowId] = nil
+        plate.orderOut(nil)
+    }
+}
+

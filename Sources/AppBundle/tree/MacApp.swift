@@ -808,6 +808,21 @@ final class FrameAnimator {
         var writtenTopLeft: CGPoint? = nil
 
         var resizes: Bool { abs(to.width - from.width) >= 0.5 || abs(to.height - from.height) >= 0.5 }
+        /// The right (bottom) edge travels less than the left (top) one, so it's the edge to hold steady: see step().
+        var anchorsRight: Bool { resizes && abs(to.maxX - from.maxX) + 0.5 < abs(to.minX - from.minX) }
+        var anchorsBottom: Bool { resizes && abs(to.maxY - from.maxY) + 0.5 < abs(to.minY - from.minY) }
+        /// Set when the app won't take the sizes it's asked for where the window is (see step()).
+        var isSizeStuck = false
+        /// Grows away from an edge it holds steady (to the left with its right edge fixed, or upwards).
+        var growsFromAnchor: Bool { anchorsRight && to.width > from.width + 0.5 || anchorsBottom && to.height > from.height + 0.5 }
+        var followsShownSize: Bool { (anchorsRight || anchorsBottom) && !growsFromAnchor && !isSizeStuck }
+        var leapfrogs: Bool { growsFromAnchor && !isSizeStuck }
+        /// The size the window server had when the position was last written, and when a size it hasn't shown yet was
+        /// first asked for.
+        var shownSize: CGSize? = nil
+        var sizeAskedAt: CFAbsoluteTime? = nil
+        /// The slide is over, bar waiting for the last size to show (until `landingDeadline`).
+        var landingDeadline: CFAbsoluteTime? = nil
     }
 
     private var animations: [UInt32: Animation] = [:]
@@ -816,6 +831,7 @@ final class FrameAnimator {
     /// Where a window was last seen when it wasn't where its tile says, and how often that's been corrected.
     private var refusals: [UInt32: (shown: Rect, time: CFAbsoluteTime, tries: Int)] = [:]
     private var timer: CFRunLoopTimer? = nil
+    private var landingTimer: CFRunLoopTimer? = nil
     private var ticker: DisplayTicker? = nil
     private var lastTick: CFAbsoluteTime = 0
     private var app: AXUIElement? = nil
@@ -824,6 +840,8 @@ final class FrameAnimator {
     private static let frameInterval: CFTimeInterval = 1.0 / 120
     private static let slowStepLimit: CFTimeInterval = 0.05
     private static let tickerSilence: CFTimeInterval = 0.04
+    private static let landingTime: CFTimeInterval = 0.06
+    private static let sizeStuckTime: CFTimeInterval = 0.05
     private static let slowStepsBeforeGivingUp = 3
     private static let longTripDistance: CGFloat = 600
     private var slowSteps = 0
@@ -965,12 +983,57 @@ final class FrameAnimator {
         }
         CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .commonModes)
         self.timer = timer
+        // Looks every millisecond for a size that has just shown up, to put the window where that size belongs (see
+        // step()). A look is a few microseconds.
+        let landingTimer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.001, 0.001, 0, 0) { [weak self] _ in
+            guard let self else { return }
+            var didLeapfrogLand = false
+            for (id, animation) in self.animations where animation.followsShownSize || animation.leapfrogs && animation.sizeAskedAt != nil {
+                guard let shown = windowServerRect(id)?.size, let last = animation.shownSize,
+                      abs(shown.width - last.width) >= 1 || abs(shown.height - last.height) >= 1
+                else { continue }
+                if animation.leapfrogs {
+                    self.animations[id]?.sizeAskedAt = nil
+                    self.animations[id]?.shownSize = shown
+                    didLeapfrogLand = true
+                } else {
+                    _ = self.placeForShownSize(id)
+                }
+            }
+            if didLeapfrogLand { self.step() } // its next step starts the moment the last one shows
+        }
+        CFRunLoopAddTimer(CFRunLoopGetCurrent(), landingTimer, .commonModes)
+        self.landingTimer = landingTimer
+    }
+
+    /// Writes the position that holds the steadier edges of a slide where they should be, given the size the window
+    /// server is showing right now. False if the write failed.
+    private func placeForShownSize(_ id: UInt32) -> Bool {
+        guard var animation = animations[id], let shown = windowServerRect(id)?.size else { return true }
+        let frame = animation.current
+        let topLeft = CGPoint(
+            x: (animation.anchorsRight ? frame.maxX - shown.width : frame.topLeftX).rounded(),
+            y: (animation.anchorsBottom ? frame.maxY - shown.height : frame.topLeftY).rounded(),
+        )
+        if let last = animation.shownSize, abs(shown.width - last.width) >= 1 || abs(shown.height - last.height) >= 1 {
+            animation.sizeAskedAt = nil // the app is taking sizes
+        }
+        animation.shownSize = shown
+        var isAlive = true
+        if animation.writtenTopLeft.map({ abs($0.x - topLeft.x) >= 0.5 || abs($0.y - topLeft.y) >= 0.5 }) ?? true {
+            isAlive = animation.window.set(Ax.topLeftCornerAttr, Point(x: topLeft.x, y: topLeft.y))
+            animation.writtenTopLeft = topLeft
+        }
+        animations[id] = animation
+        return isAlive
     }
 
     private func stopTimerIfIdle() {
         guard animations.isEmpty, let timer else { return }
         CFRunLoopTimerInvalidate(timer)
         self.timer = nil
+        if let landingTimer { CFRunLoopTimerInvalidate(landingTimer) }
+        landingTimer = nil
         ticker?.stop()
         if didTurnOffEnhancedUserInterface, let app {
             app.set(Ax.enhancedUserInterfaceAttr, true)
@@ -989,6 +1052,28 @@ final class FrameAnimator {
         let stepStart = CFAbsoluteTimeGetCurrent()
         for (id, animation) in animations {
             let progress = min(1, (stepStart - animation.start) / animation.duration)
+            // At the end of a slide that follows the size being shown, the last size is asked for and given a moment to
+            // show, so the window's last move lands with it.
+            if progress >= 1, animation.followsShownSize, animation.landingDeadline == nil {
+                var landing = animation
+                landing.landingDeadline = stepStart + Self.landingTime
+                landing.current = animation.to
+                if animation.writtenSize.map({ abs($0.width - animation.to.width) >= 0.5 || abs($0.height - animation.to.height) >= 0.5 }) ?? true {
+                    _ = animation.window.set(Ax.sizeAttr, animation.to.size)
+                    landing.writtenSize = animation.to.size
+                }
+                animations[id] = landing
+                _ = placeForShownSize(id)
+                continue
+            }
+            if let deadline = animation.landingDeadline, stepStart < deadline,
+               let shown = windowServerRect(id)?.size, abs(shown.width - animation.to.width) > 1 || abs(shown.height - animation.to.height) > 1
+            {
+                continue // still waiting for the last size
+            }
+            if progress >= 1, animation.leapfrogs, let askedAt = animation.sizeAskedAt, stepStart - askedAt <= Self.sizeStuckTime {
+                continue // the last step but one hasn't shown yet
+            }
             if progress >= 1 {
                 animations[id] = nil
                 _ = try? setFrame(animation.window, animation.to.topLeftCorner, animation.to.size, RunLoopJob(.nonCancellable))
@@ -1005,11 +1090,48 @@ final class FrameAnimator {
             let frame = animation.from.interpolated(to: animation.to, eased)
             var updated = animation
             // A size and a position can't be written together, and they don't show up together either: a position
-            // shows at once, a size a frame or so later (the app has to redraw), and an app won't take a size that
-            // doesn't fit on its screen from where the window is now. A slide that only moves or only resizes is
-            // exact. One that does both writes the position first: a growing window then has room for its size, and
-            // a shrinking one overhangs its far edge for a moment (off the screen edge, or into the gap) instead of
-            // leaving a hole there.
+            // shows at once, a size about a frame later (the app redraws first). A slide that only moves or only
+            // resizes is exact. One that does both, with its right or bottom edge the steadier one (a window growing
+            // to the left into the space its neighbour left), would show that edge a whole step out on every frame,
+            // 250 px at the start of a slide. So there the size is asked for first, and the position is written for
+            // whatever size the window server is showing, again each time a new size shows up (landingTimer): the
+            // steady edge stays put and the other one moves as the sizes land.
+            if animation.followsShownSize {
+                var isAlive = true
+                let isNewSize = animation.writtenSize.map({ abs($0.width - frame.width) >= 0.5 || abs($0.height - frame.height) >= 0.5 }) ?? true
+                // An app that won't take a size that doesn't fit its screen from where the window is (Terminal), or
+                // that is at its smallest or largest, never shows the sizes asked for: the window would wait for ever.
+                // After a few frames of that, the slide goes on as an ordinary one.
+                if let askedAt = animation.sizeAskedAt, stepStart - askedAt > Self.sizeStuckTime {
+                    updated.isSizeStuck = true
+                    animations[id] = updated
+                    continue
+                }
+                if isNewSize {
+                    isAlive = animation.window.set(Ax.sizeAttr, frame.size)
+                    updated.writtenSize = frame.size
+                    if updated.sizeAskedAt == nil { updated.sizeAskedAt = stepStart }
+                }
+                updated.current = frame
+                animations[id] = updated
+                if isAlive { isAlive = placeForShownSize(id) }
+                if !isAlive {
+                    animations[id] = nil
+                    AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
+                    if windowServerRect(id) != nil { checkLater(animation.window, id: id, animation.to, delays: [0.3, 1.0, 2.0]) }
+                }
+                continue
+            }
+            // A window growing away from its steady edge can't do that: apps won't take a size that reaches past the
+            // edge of the screen from where the window is, so the position has to go first, and the steady edge is a
+            // step short until the size shows. Stepping on in between would show that edge short on one frame and
+            // right on the next, a flicker; so its next step waits for the size to show and starts at once when it
+            // does. The edge then comes away once and closes up smoothly instead of flickering.
+            if animation.leapfrogs, let askedAt = animation.sizeAskedAt {
+                if stepStart - askedAt <= Self.sizeStuckTime { continue }
+                updated.isSizeStuck = true // not taking sizes: carry on as an ordinary slide
+            }
+            // Otherwise the position goes first: a growing window then has room for its size.
             let topLeft = CGPoint(x: frame.topLeftX.rounded(), y: frame.topLeftY.rounded())
             // A failed write means the window is gone (closed, or its app quit).
             var isAlive = true
@@ -1023,6 +1145,10 @@ final class FrameAnimator {
             {
                 isAlive = animation.window.set(Ax.sizeAttr, frame.size)
                 updated.writtenSize = frame.size
+                if animation.leapfrogs && !updated.isSizeStuck {
+                    updated.sizeAskedAt = CFAbsoluteTimeGetCurrent()
+                    updated.shownSize = windowServerRect(id)?.size
+                }
             }
             guard isAlive else {
                 animations[id] = nil
