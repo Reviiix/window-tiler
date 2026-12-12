@@ -1458,14 +1458,23 @@ final class FrameAnimator {
                 // that's an app snapping to a text grid.)
                 if actual.hasSize(of: target), !actual.isClose(to: target), !self.isOutOfTiles(window) {
                     self.correct(window, id: id, from: actual, to: target)
-                } else if !actual.hasSize(of: target), delays.count <= 2, self.smallSizeFixes[id]?.isClose(to: target) != true,
-                          !self.isOutOfTiles(window)
-                {
+                } else if !actual.hasSize(of: target), self.smallSizeFixes[id]?.isClose(to: target) != true, !self.isOutOfTiles(window) {
                     // A size that's a little out is usually an app's text grid, but it can be a frame that was
                     // applied late or cut short on the way. Asked for once more, late on, and then left.
-                    self.smallSizeFixes[id] = target
-                    logAnimated("look window=\(id) size a little out: \(actual) asked again for \(target)")
-                    self.jump(window, target, id: id)
+                    // A window that's a little too big isn't at a text grid (that stops short), and it reaches past
+                    // its tile, at the bottom of a screen past the screen's edge: sooner, and with a clearly smaller
+                    // size first, because a window poking past a screen edge refuses the size that just fits.
+                    let isTooWide = actual.width > target.width + 4, isTooTall = actual.height > target.height + 4
+                    if delays.count <= (isTooWide || isTooTall ? 4 : 2) {
+                        self.smallSizeFixes[id] = target
+                        logAnimated("look window=\(id) size a little out: \(actual) asked again for \(target)")
+                        if isTooWide || isTooTall {
+                            AnimatingWindowRegistry.shared.markFinished(pid: self.pid, id: id)
+                            window.set(Ax.sizeAttr, CGSize(width: isTooWide ? max(100, target.width - 60) : actual.width,
+                                                           height: isTooTall ? max(100, target.height - 60) : actual.height))
+                        }
+                        self.jump(window, target, id: id)
+                    }
                 }
                 // Fine for now, but some apps misplace the frame late: the later checks still run (a read is cheap).
                 goesOn = true
