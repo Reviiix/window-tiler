@@ -846,6 +846,8 @@ final class FrameAnimator {
     private var parked: Set<UInt32> = []
     /// Where a window was last seen when it wasn't where its tile says, and how often that's been corrected.
     private var refusals: [UInt32: (shown: Rect, time: CFAbsoluteTime, tries: Int)] = [:]
+    /// The tile a window was last asked into again because its size was a little out (see checkLater).
+    private var smallSizeFixes: [UInt32: Rect] = [:]
     private var timer: CFRunLoopTimer? = nil
     private var landingTimer: CFRunLoopTimer? = nil
     private var ticker: DisplayTicker? = nil
@@ -1269,6 +1271,13 @@ final class FrameAnimator {
                 // that's an app snapping to a text grid.)
                 if actual.hasSize(of: target), !actual.isClose(to: target), !self.isOutOfTiles(window) {
                     self.correct(window, id: id, from: actual, to: target)
+                } else if !actual.hasSize(of: target), delays.count <= 2, self.smallSizeFixes[id]?.isClose(to: target) != true,
+                          !self.isOutOfTiles(window)
+                {
+                    // A size that's a little out is usually an app's text grid, but it can be a frame that was
+                    // applied late or cut short on the way. Asked for once more, late on, and then left.
+                    self.smallSizeFixes[id] = target
+                    self.jump(window, target, id: id)
                 }
                 // Fine for now, but some apps misplace the frame late: the later checks still run (a read is cheap).
                 self.checkLater(window, id: id, target, delays: Array(delays.dropFirst()))
