@@ -207,7 +207,12 @@ final class MacApp: AbstractApp {
             }
             // Position only = hidden in a corner. Recorded only once the move has really happened, so the first full
             // frame after it jumps instead of sliding in from the corner.
-            if size == nil && topLeft != nil { frameAnimator.threadGuarded.markParked(nativeWindowId) }
+            if size == nil && topLeft != nil {
+                frameAnimator.threadGuarded.markParked(nativeWindowId)
+            } else if topLeft == nil {
+                // A size alone is a window being floated: its tile is forgotten, or a late look puts it back there.
+                frameAnimator.threadGuarded.stop(nativeWindowId)
+            }
         }
     }
 

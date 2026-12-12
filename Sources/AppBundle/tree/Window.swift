@@ -84,7 +84,10 @@ extension Window {
     @discardableResult
     @MainActor
     func bindAsFloatingWindow(to workspace: Workspace) -> BindingData? {
-        bind(to: workspace.floatingWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+        // Frame animation patch: a window that was tiled leaves its tile for good, or a late look at where it should
+        // be (FrameAnimator.checkLater) puts it back there, over the windows that took its place.
+        if parent is TilingContainer { (self as? MacWindow).map { $0.macApp.stopFrameAnimation($0.windowId) } }
+        return bind(to: workspace.floatingWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
     }
 
     func asMacWindow() -> MacWindow { self as! MacWindow }
