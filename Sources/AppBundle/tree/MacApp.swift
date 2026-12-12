@@ -510,6 +510,7 @@ final class MacApp: AbstractApp {
         ) else { return }
         try await applyWindowStatuses(statuses)
         for window in MacWindow.allWindows where window.macApp === self && statuses[window.windowId] == nil {
+            if holdsClosedTab(window) { continue }
             setFrameJobs.removeValue(forKey: window.windowId)?.cancel()
             window.lifeStatus = .dead
             window.garbageCollect(skipClosedWindowsCache: false)
@@ -572,6 +573,22 @@ final class MacApp: AbstractApp {
         // full size. Cut down to a strip to grow from, they'd change shape twice; they slide and resize from where
         // they are instead.
         let isAppJustLaunched = nsApp.launchDate.map { Date().timeIntervalSince($0) < 4 } ?? false
+        // A tab that came forward in place of one that closed before the app listed it (closedTabsHeld): it takes
+        // the held tab's tile, as a tab sent to the back hands its tile on.
+        if !Self.closedTabsHeld.isEmpty {
+            var succeeded: Set<OpaqueWindowId> = []
+            for window in arrived {
+                guard let native = nativeWindowId(of: window.windowId),
+                      let heldId = Self.closedTabsHeld.first(where: { $0.value.successor == native })?.key,
+                      let held = MacWindow.allWindowsMap[heldId]
+                else { continue }
+                Self.closedTabsHeld[heldId] = nil
+                logAnimated("tab hand-over after close: window=\(window.windowId) for closed \(heldId)")
+                takeTile(of: held, for: window, now)
+                succeeded.insert(window.windowId)
+            }
+            arrived.removeAll { succeeded.contains($0.windowId) }
+        }
         if !isMouseDragJustOver, !isAppJustLaunched {
             for window in arrived where !seenBefore.contains(window.windowId) { windowsToGrowIn.insert(window.windowId) }
         }
@@ -615,6 +632,60 @@ final class MacApp: AbstractApp {
     }
 
     @MainActor private var recentlyArrivedWindows: [OpaqueWindowId: CFAbsoluteTime] = [:]
+    /// Frame animation patch: tabs that closed while another tab of their group was already showing in their place,
+    /// but before the app listed that one (Fork, when a tab is closed): each is kept in its tile, by window id, until
+    /// its successor (native id) is listed and takes the tile over, for 1.5 s at most. Collected at once instead, it
+    /// played the closing stand-in over the new tab (the window seemed to shrink) and the screen was re-tiled without
+    /// the group, then again with the new tab as a newcomer.
+    @MainActor static var closedTabsHeld: [OpaqueWindowId: (successor: UInt32, since: CFAbsoluteTime)] = [:]
+
+    /// Frame animation patch: whether `window`, gone from this app's list, is kept for now (see closedTabsHeld).
+    @MainActor func holdsClosedTab(_ window: MacWindow) -> Bool {
+        let now = CFAbsoluteTimeGetCurrent()
+        if let held = Self.closedTabsHeld[window.windowId] {
+            if now - held.since < 1.5 { return true }
+            Self.closedTabsHeld[window.windowId] = nil
+            logAnimated("closed window=\(window.windowId): tab \(held.successor) wasn't listed in time; collected")
+            return false
+        }
+        guard isAutolayoutOn, !windowsWithTileHandedOn.contains(window.windowId), window.parent is TilingContainer,
+              let tile = window.lastAppliedLayoutPhysicalRect, let successor = tabShowing(at: tile, insteadOf: window.windowId)
+        else { return false }
+        Self.closedTabsHeld[window.windowId] = (successor, now)
+        logAnimated("closed window=\(window.windowId): tab \(successor) is showing in its place; held")
+        // Looked at again soon, and once more after the time is up.
+        for delay in [0.25, 0.6, 1.6] {
+            Task.startUnstructured { @MainActor in
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                scheduleCancellableCompleteRefreshSession(.ax("closedTabHeld"))
+            }
+        }
+        return true
+    }
+
+    /// Frame animation patch: another window of this app on screen in `tile`, where `closed` was: a tab of its group
+    /// that has come forward. Its native id.
+    @MainActor func tabShowing(at tile: Rect, insteadOf closed: OpaqueWindowId) -> UInt32? {
+        let closedNative = nativeWindowId(of: closed)
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        for info in list {
+            guard (info[kCGWindowOwnerPID as String] as? Int).map({ pid_t($0) }) == pid,
+                  (info[kCGWindowLayer as String] as? Int) == 0,
+                  let number = (info[kCGWindowNumber as String] as? Int).map({ UInt32($0) }), number != closedNative,
+                  let bounds = (info[kCGWindowBounds as String] as? [String: Any]).flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) })
+            else { continue }
+            // (One that's already shown and tiled somewhere is a window of its own, not a successor.)
+            if let id = opaqueWindowId(of: number), let known = MacWindow.allWindowsMap[id], known.lifeStatus == .alive,
+               known.lastAppliedLayoutPhysicalRect != nil
+            {
+                continue
+            }
+            if Rect(topLeftX: bounds.minX, topLeftY: bounds.minY, width: bounds.width, height: bounds.height).isSameTabGroupFrame(as: tile) {
+                return number
+            }
+        }
+        return nil
+    }
     @MainActor private var shownWindowIds: Set<OpaqueWindowId> = []
     @MainActor private var seenWindowIds: Set<OpaqueWindowId> = []
     @MainActor private var windowsToGrowIn: Set<OpaqueWindowId> = [] // frame animation patch: see applyWindowStatuses
