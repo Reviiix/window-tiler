@@ -368,7 +368,13 @@ final class MacApp: AbstractApp {
         ) { group in
             @MainActor func refreshTheApp(_ app: MacApp) {
                 group.addTask { @Sendable @MainActor in
-                    return (MainActorRef.init(app), try await app.refreshAndGetAliveWindowIds(frontmostAppBundleId: frontmostAppBundleId))
+                    let start = CFAbsoluteTimeGetCurrent()
+                    let result = try await app.refreshAndGetAliveWindowIds(frontmostAppBundleId: frontmostAppBundleId)
+                    let took = CFAbsoluteTimeGetCurrent() - start
+                    if took > 0.15 || result == .timeout {
+                        logAnimated("refresh of \(app.nsApp.localizedName ?? "?") pid=\(app.pid) took \(Int(took * 1000)) ms\(result == .timeout ? ": no answer" : "")")
+                    }
+                    return (MainActorRef.init(app), result)
                 }
             }
             // Register new apps

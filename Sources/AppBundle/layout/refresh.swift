@@ -32,6 +32,7 @@ func runHeavyCompleteRefreshSession(
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
     if !TrayMenuModel.shared.isEnabled { return }
+    let sessionStart = CFAbsoluteTimeGetCurrent() // frame animation patch
     let res = await Result {
         try await $refreshSessionEvent.withValue(event) {
             let nativeFocused = try await getNativeFocusedWindow(.cancellable)
@@ -49,6 +50,14 @@ func runHeavyCompleteRefreshSession(
             try await normalizeLayoutReason()
             updateFocusCache(nativeFocused) // frame animation patch: a window that just left the minimised ones can be focused now
             if shouldLayoutWorkspaces { try await layoutWorkspaces() }
+        }
+    }
+    let sessionTook = CFAbsoluteTimeGetCurrent() - sessionStart
+    if isAnimatedLogOn {
+        if case .failure = res {
+            logAnimated("refresh (\(event)) cancelled after \(Int(sessionTook * 1000)) ms")
+        } else if sessionTook > 0.3 {
+            logAnimated("refresh (\(event)) took \(Int(sessionTook * 1000)) ms")
         }
     }
     switch res {

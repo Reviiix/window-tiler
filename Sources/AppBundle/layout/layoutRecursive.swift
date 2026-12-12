@@ -141,6 +141,10 @@ extension TilingContainer {
             .div(inhabitedChildren.count) else { return }
 
         let lastIndex = inhabitedChildren.indices.last
+        if isAnimatedLogOn, abs(delta) > 1 {
+            logAnimated("tiles \(orientation) of \(nodeWorkspace?.name ?? "?"): weights \(inhabitedChildren.map { $0.getWeight(orientation) }) each \(delta > 0 ? "+" : "")\(delta) " +
+                "(windows \(inhabitedChildren.map { ($0 as? Window).map { "\($0.windowId)" } ?? "column" }))")
+        }
         for child in inhabitedChildren { child.setWeight(orientation, child.getWeight(orientation) + delta) }
         let rawGap = context.resolvedGaps.inner.get(orientation).toDouble()
         // Frame animation patch: the room each child gets. Its weight, unless a window can't be that small.
