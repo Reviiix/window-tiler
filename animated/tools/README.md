@@ -10,7 +10,7 @@ quit if the tool launched it.
 ## Build
 
     cd animated/tools && mkdir -p bin
-    for t in testapp wins trackall drag click dockicon; do swiftc -O $t.swift -o bin/$t; done
+    for t in testapp wins trackall drag click dockicon follow; do swiftc -O $t.swift -o bin/$t; done
 
 `bin/` and `runs/` are not in git.
 
@@ -39,6 +39,7 @@ quit if the tool launched it.
 | `disabled.sh [monitor]` | Disables Window Tiler, then drags, resizes, opens, closes and minimises windows: each should stay as macOS leaves it. Enables it again at the end. |
 | `closetab.sh [monitor] [same\|other] [tabs] [rounds]` | Closes the front tab of a group one at a time: the tab that comes forward should be the group's size from its first frame. |
 | `report.sh [--titles] [lines]` | Everything a bug report needs (versions, screens, windows, config, the end of the debug log) as Markdown, for the bug report form: `report.sh \| pbcopy`. |
+| `dragacross.sh [monitor] [ms] [extra]` | Drags a window slowly across its screen and prints any point where it falls behind the pointer (`follow` samples both). |
 
 ## Reading a `matrix.py` log
 
