@@ -888,6 +888,10 @@ final class FrameAnimator {
     private var refusals: [UInt32: (shown: Rect, time: CFAbsoluteTime, tries: Int)] = [:]
     /// The tile a window was last asked into again because its size was a little out (see checkLater).
     private var smallSizeFixes: [UInt32: Rect] = [:]
+    /// The late looks at a window that are still to come (checkLater): for which tile, which run of them it is, how
+    /// often that run and the ones it took over from have corrected the window, and the size it had at the last look.
+    private var checkChains: [UInt32: (target: Rect, run: Int, corrections: Int, lastSize: CGSize?)] = [:]
+    private var checkRuns = 0
     private var timer: CFRunLoopTimer? = nil
     private var landingTimer: CFRunLoopTimer? = nil
     private var ticker: DisplayTicker? = nil
@@ -981,7 +985,10 @@ final class FrameAnimator {
             // Asking smaller first is for a window that has already refused this tile, not for one being given a
             // new one: on every pass of a quick divider drag it made the neighbour flinch 60 points narrower.
             if wasRunning { jump(window, target, id: id) } else { correct(window, id: id, from: from, to: target, shrinksFirst: repeatsLastTarget) }
-            checkLater(window, id: id, target)
+            // A window that still isn't in its tile after two tries is tried again now and then (above), but not
+            // looked at three more times after each one: for a window that can never fit, that was four corrections
+            // every 30 s for good.
+            if !repeatsLastTarget || (refusals[id]?.tries ?? 1) <= 2 { checkLater(window, id: id, target) }
             stopTimerIfIdle()
             return
         }
@@ -1021,6 +1028,7 @@ final class FrameAnimator {
         if animations.removeValue(forKey: id) != nil { AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id) }
         lastTargets[id] = nil
         refusals[id] = nil
+        checkChains[id] = nil
     }
 
     /// In macOS full screen, or minimised (or on its way there): not a window to write a tile's frame to.
@@ -1350,13 +1358,34 @@ final class FrameAnimator {
     /// and the resize they do instead arrives while AeroSpace is still ignoring the slide's notifications. Look again
     /// shortly after and re-apply the frame if the window is clearly somewhere else. Small differences are left alone:
     /// apps like Terminal snap their size to a text grid.
-    private func checkLater(_ window: AXUIElement, id: UInt32, _ target: Rect, delays: [CFTimeInterval] = [0.3, 1.0, 2.0], corrections: Int = 0) {
-        guard let delay = delays.first else { return }
+    private func checkLater(_ window: AXUIElement, id: UInt32, _ target: Rect, delays: [CFTimeInterval] = [0.3, 1.0, 2.0]) {
+        // One run of looks per window: a new one takes over from the last (several used to run side by side, each
+        // correcting the window), and for the same tile it carries on the count of what's been tried.
+        checkRuns += 1
+        let old = checkChains[id].flatMap { $0.target.isClose(to: target) ? $0 : nil }
+        checkChains[id] = (target, checkRuns, old?.corrections ?? 0, old?.lastSize)
+        look(window, id: id, target, delays: delays, run: checkRuns)
+    }
+
+    private func look(_ window: AXUIElement, id: UInt32, _ target: Rect, delays: [CFTimeInterval], run: Int) {
+        guard let delay = delays.first else {
+            if checkChains[id]?.run == run { checkChains[id] = nil }
+            return
+        }
         let timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + delay, 0, 0, 0) { [weak self] _ in
-            guard let self, self.animations[id] == nil, self.lastTargets[id]?.isClose(to: target) == true, !isLeftMouseButtonPressed else { return }
+            guard let self, let chain = self.checkChains[id], chain.run == run else { return } // another run took over
+            var goesOn = false
+            defer {
+                if goesOn {
+                    self.look(window, id: id, target, delays: Array(delays.dropFirst()), run: run)
+                } else if self.checkChains[id]?.run == run {
+                    self.checkChains[id] = nil
+                }
+            }
+            guard self.animations[id] == nil, self.lastTargets[id]?.isClose(to: target) == true, !isLeftMouseButtonPressed else { return }
             guard let actual = getAxRect(window: window) else {
                 // No answer, but the window is still there (a busy app): look again later.
-                if windowServerRect(id) != nil { self.checkLater(window, id: id, target, delays: Array(delays.dropFirst()), corrections: corrections) }
+                goesOn = windowServerRect(id) != nil
                 return
             }
             guard actual.isClearlyOff(from: target) else {
@@ -1374,14 +1403,17 @@ final class FrameAnimator {
                     self.jump(window, target, id: id)
                 }
                 // Fine for now, but some apps misplace the frame late: the later checks still run (a read is cheap).
-                self.checkLater(window, id: id, target, delays: Array(delays.dropFirst()), corrections: corrections)
+                goesOn = true
                 return
             }
             // Gone into full screen or minimised since: not ours to move any more.
             if self.isOutOfTiles(window) { return self.forget(id) }
-            // Corrected twice and still bigger than its tile: that's as small as its app lets it go. The layout is
-            // told, and gives it that much room on the pass this asks for.
-            if corrections >= 2 {
+            // Corrected twice and still bigger than its tile, and the same size as at the last look (not a window
+            // that's only late getting there): that's as small as its app lets it go. The layout is told, and gives
+            // it that much room on the pass this asks for.
+            let isSettled = chain.lastSize.map { abs($0.width - actual.width) <= 1 && abs($0.height - actual.height) <= 1 } ?? false
+            self.checkChains[id]?.lastSize = actual.size
+            if chain.corrections >= 2, isSettled {
                 let width = actual.width > target.width + 24 ? actual.width : 0, height = actual.height > target.height + 24 ? actual.height : 0
                 if width > 0 || height > 0, WindowLeastSizes.shared.note(pid: self.pid, id: id, width: width, height: height) {
                     Task { @MainActor in scheduleCancellableCompleteRefreshSession(.ax("windowLeastSize")) }
@@ -1391,12 +1423,16 @@ final class FrameAnimator {
             // An app that had a size cut down (Terminal, after crossing screens) ignores being asked for the size it
             // thinks it already has; asking for a different one first gets it to listen. Terminal rounds sizes to its
             // character grid, so the difference has to be a few characters. Only a window that's too small was cut
-            // down: one that's too big has a minimum size, and shrinking it first would only make it flicker.
-            if actual.width < target.width - 24 || actual.height < target.height - 24 {
-                window.set(Ax.sizeAttr, CGSize(width: max(100, target.width - 60), height: max(100, target.height - 60)))
+            // down, and only in the direction it's short in (the other way it would dip for nothing): one that's
+            // too big has a minimum size, and shrinking it first would only make it flicker.
+            let isTooNarrow = actual.width < target.width - 24, isTooShort = actual.height < target.height - 24
+            if isTooNarrow || isTooShort {
+                window.set(Ax.sizeAttr, CGSize(width: isTooNarrow ? max(100, target.width - 60) : actual.width,
+                                               height: isTooShort ? max(100, target.height - 60) : actual.height))
             }
             self.correct(window, id: id, from: actual, to: target)
-            self.checkLater(window, id: id, target, delays: Array(delays.dropFirst()), corrections: corrections + 1)
+            self.checkChains[id]?.corrections += 1
+            goesOn = true
         }
         CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .commonModes)
     }
