@@ -856,6 +856,8 @@ final class FrameAnimator {
         var startedDuringPress: UInt32? = nil
         var writtenSize: CGSize? = nil
         var writtenTopLeft: CGPoint? = nil
+        /// The position of this step has been written a second time (see the landing timer).
+        var didRewritePosition = false
 
         var resizes: Bool { abs(to.width - from.width) >= 0.5 || abs(to.height - from.height) >= 0.5 }
         /// The right (bottom) edge travels less than the left (top) one, so it's the edge to hold steady: see step().
@@ -1085,6 +1087,18 @@ final class FrameAnimator {
                 }
             }
             if didLeapfrogLand { self.step() } // its next step starts the moment the last one shows
+            // AppKit keeps a window's title bar clear of the menu bar of the screen it takes the window to be on, and
+            // on the way up to another screen it sometimes applies that to a position it was given: the window drops
+            // back under the menu bar for a frame, a flash of the whole window a hand's width lower. Seen within a
+            // millisecond here and put right, before the screen has drawn it. Once per step: a window that's really
+            // being held there (its title bar would be half under the menu bar) isn't argued with.
+            for (id, animation) in self.animations where animation.isLongTrip && !animation.didRewritePosition {
+                guard let asked = animation.writtenTopLeft, let shown = windowServerRect(id),
+                      abs(shown.topLeftX - asked.x) > 2 || abs(shown.topLeftY - asked.y) > 2
+                else { continue }
+                animation.window.set(Ax.topLeftCornerAttr, Point(x: asked.x, y: asked.y))
+                self.animations[id]?.didRewritePosition = true
+            }
         }
         CFRunLoopAddTimer(CFRunLoopGetCurrent(), landingTimer, .commonModes)
         self.landingTimer = landingTimer
@@ -1188,15 +1202,29 @@ final class FrameAnimator {
                 let grows = to.width > from.width + 0.5 || to.height > from.height + 0.5
                 let moveStart = shrinks ? 0.15 : 0, moveEnd = grows ? 0.85 : 1
                 let t = min(1, max(0, (progress - moveStart) / (moveEnd - moveStart)))
-                let moved = CGFloat(animation.easesIn ? (t < 0.5 ? 4 * pow(t, 3) : 1 - pow(-2 * t + 2, 3) / 2) : 1 - pow(1 - t, 3))
+                func eased(_ t: Double) -> CGFloat {
+                    CGFloat(animation.easesIn ? (t < 0.5 ? 4 * pow(t, 3) : 1 - pow(-2 * t + 2, 3) / 2) : 1 - pow(1 - t, 3))
+                }
+                // Off the main display to one above or below it, the window goes up (or down) first and across
+                // after, in an arc: straight up is the shortest way to get clear of the main display, which keeps the
+                // skip described at clearOfMainDisplayOnceMostlyOff short.
+                let main = CGDisplayBounds(CGMainDisplayID())
+                let leavesMainVertically = main.contains(from.center.asCGPoint) && (to.maxY <= main.minY + 1 || to.minY >= main.maxY - 1)
+                let movedX = eased(leavesMainVertically ? max(0, (t - 0.3) / 0.7) : t)
+                let movedY = eased(leavesMainVertically ? min(1, t / 0.6) : t)
                 let shrunk = shrinks ? CGFloat(min(1, progress / moveStart)) : 1
                 let grown = grows ? CGFloat(max(0, (progress - moveEnd) / (1 - moveEnd))) : 0
                 frame = Rect(
-                    topLeftX: from.topLeftX + (to.topLeftX - from.topLeftX) * moved,
-                    topLeftY: from.topLeftY + (to.topLeftY - from.topLeftY) * moved,
+                    topLeftX: from.topLeftX + (to.topLeftX - from.topLeftX) * movedX,
+                    topLeftY: from.topLeftY + (to.topLeftY - from.topLeftY) * movedY,
                     width: from.width + (to.width - from.width) * (to.width < from.width ? shrunk : grown),
                     height: from.height + (to.height - from.height) * (to.height < from.height ? shrunk : grown),
                 )
+                frame = frame.clearOfMainDisplayOnceMostlyOff(towards: to)
+                // Having skipped ahead, it waits there for the rest of the way to catch up rather than coming back.
+                let last = animation.current
+                frame.topLeftX = to.topLeftX < from.topLeftX ? min(frame.topLeftX, last.topLeftX) : max(frame.topLeftX, last.topLeftX)
+                frame.topLeftY = to.topLeftY < from.topLeftY ? min(frame.topLeftY, last.topLeftY) : max(frame.topLeftY, last.topLeftY)
             }
             if animation.leapfrogs {
                 let leap = max(abs(frame.topLeftX - animation.current.topLeftX), abs(frame.topLeftY - animation.current.topLeftY))
@@ -1252,6 +1280,7 @@ final class FrameAnimator {
             if animation.writtenTopLeft.map({ abs($0.x - topLeft.x) >= 0.5 || abs($0.y - topLeft.y) >= 0.5 }) ?? true {
                 isAlive = animation.window.set(Ax.topLeftCornerAttr, Point(x: topLeft.x, y: topLeft.y))
                 updated.writtenTopLeft = topLeft
+                updated.didRewritePosition = false
             }
             // Resizing is what's slow for most apps (they redraw), so the size is only written when it changes.
             if isAlive, animation.resizes,
@@ -1448,6 +1477,38 @@ private extension Point {
 }
 
 private extension Rect {
+    /// For a window on its way off the main display (the one with the menu bar) to `target` on another. The moment
+    /// more of a window is on another display than on the main one, macOS drops it back so its title bar is under the
+    /// menu bar, for one frame: the whole window flashes most of its own height lower, in every app. It doesn't do
+    /// that to a window that's no longer on the main display at all. So from that moment the window is put just clear
+    /// of the main display: it skips a couple of frames' worth of the way, at the fastest part of the trip, instead.
+    func clearOfMainDisplayOnceMostlyOff(towards target: Rect) -> Rect {
+        let main = CGDisplayBounds(CGMainDisplayID())
+        let cg = CGRect(x: topLeftX, y: topLeftY, width: width, height: height)
+        func area(_ rect: CGRect) -> CGFloat { rect.isNull ? 0 : rect.width * rect.height }
+        let onMain = area(cg.intersection(main))
+        guard onMain > 0 else { return self }
+        var displays = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(16, &displays, &count) == .success else { return self }
+        let mostElsewhere = displays.prefix(Int(count)).filter { $0 != CGMainDisplayID() }
+            .map { area(cg.intersection(CGDisplayBounds($0))) }.max() ?? 0
+        // "More" is less than half of the whole window still on the main display (what's past the edge of every display
+        // counts against it too). A little before that, so the frame that would set it off is never written.
+        guard mostElsewhere > 0, onMain < 0.56 * area(cg) else { return self }
+        var cleared = self
+        if target.maxY <= main.minY + 1 {
+            cleared.topLeftY = min(topLeftY, main.minY - height)
+        } else if target.minY >= main.maxY - 1 {
+            cleared.topLeftY = max(topLeftY, main.maxY)
+        } else if target.maxX <= main.minX + 1 {
+            cleared.topLeftX = min(topLeftX, main.minX - width)
+        } else if target.minX >= main.maxX - 1 {
+            cleared.topLeftX = max(topLeftX, main.maxX)
+        }
+        return cleared
+    }
+
     func hasSize(of other: Rect) -> Bool { abs(width - other.width) <= 1 && abs(height - other.height) <= 1 }
 
     func isClose(to other: Rect) -> Bool {
