@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """matrix.py [--seed N] [--steps N] [--only a,b,c] [--keep]
 
-Drives the patched AeroSpace with a random walk of window actions on test apps (and, with --real, Terminal and
+Drives the Window Tiler with a random walk of window actions on test apps (and, with --real, Terminal and
 TextEdit), and after every action checks:
   - layout: every tiled window on a screen sits exactly on one tile of that screen's 1-4 window shape;
   - motion: no window that should slide jumps, edges don't go back and forth, everything settles quickly.
@@ -39,7 +39,7 @@ def sh(*cmd, timeout=10):
 
 
 def aero(*args):
-    return sh('aerospace', *args)
+    return sh('window-tiler', *args)
 
 
 class App:
@@ -242,7 +242,7 @@ class Run:
                          s['frame'][1] - 50 <= r['rect'][1] + r['rect'][3] / 2 <= s['frame'][1] + s['frame'][3] + 50 for s in self.screens):
                 bad.append(f'{i}({w["kind"]}) off every screen at {r["rect"]}')
             elif i not in t:
-                bad.append(f'{i}({w["kind"]}) unknown to AeroSpace')
+                bad.append(f'{i}({w["kind"]}) unknown to Window Tiler')
         for x in bad:
             self.issues['layout'] += 1
             self.log(f'  LAYOUT {label}: {x}')
@@ -256,7 +256,7 @@ class Run:
                 rows[(int(p[1]), p[2])].append((float(p[0]),) + tuple(float(x) for x in p[3:]))
         for (wid, owner), r in rows.items():
             moves = [x for x in r if x[0] >= t0 - 5]
-            if len(moves) < 2 or owner == 'AeroSpace':
+            if len(moves) < 2 or owner in ('AeroSpace', 'WindowTiler', 'Window Tiler'):
                 continue
             series = ([r[[x[0] for x in r].index(moves[0][0]) - 1]] if r[0][0] < moves[0][0] else []) + moves
             edges = {'L': [x[1] for x in series], 'T': [x[2] for x in series], 'R': [x[1] + x[3] for x in series], 'B': [x[2] + x[4] for x in series]}

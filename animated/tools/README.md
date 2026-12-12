@@ -1,6 +1,6 @@
 # Test tools for the animated build
 
-Small programs for checking how windows move and where they end up. They drive the installed AeroSpace through its
+Small programs for checking how windows move and where they end up. They drive the installed Window Tiler through its
 own command line and through synthetic mouse events, and read window positions straight from the window server, so
 what they report is what is on screen.
 
@@ -51,17 +51,17 @@ Also expected: a `JUMP` for a test window (or any AppKit window) going from the 
 keeps its title bar below the menu bar until it's put clear of that screen, so the way up is one step. Steps that go
 into macOS full screen aren't judged for motion at all: the system slides every screen to the full-screen Space.
 
-## Seeing why AeroSpace did something
+## Seeing why Window Tiler did something
 
-    touch ~/.aerospace-animated.log
+    touch ~/.window-tiler.log
 
-and restart AeroSpace. It then appends a line to that file for each decision that can't be seen from outside: a shape
+and restart Window Tiler. It then appends a line to that file for each decision that can't be seen from outside: a shape
 rebuilt (`arrange`), a window corrected after a slide (`look`, `retry`), a minimum size learned (`least-size`), a
 divider moved with the mouse (`divider`), a tab's tile handed on (`statuses`, `take tile`, `tab hand-over`). Delete the
 file and restart to turn it off. The window numbers are the ones `wins` prints.
 
 
-Known, and reported by the walk now and then as `unknown to AeroSpace` after `switch to tab`: a tab brought forward by
-its app while another window has focus isn't always noticed until the next event (AeroSpace hears nothing, or looks
+Known, and reported by the walk now and then as `unknown to Window Tiler` after `switch to tab`: a tab brought forward by
+its app while another window has focus isn't always noticed until the next event (Window Tiler hears nothing, or looks
 before the app has swapped the windows over). The new tab is already in the group's tile, so nothing is out of place
-on screen; AeroSpace's list of windows is behind until then. A tab switched by a click or a key isn't affected.
+on screen; Window Tiler's list of windows is behind until then. A tab switched by a click or a key isn't affected.
