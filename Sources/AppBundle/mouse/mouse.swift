@@ -28,9 +28,20 @@ func isManipulatedWithMouse(_ window: Window) async throws -> Bool {
     // is being clicked was taken for a drag to the screen the pointer was on and dropped there, and an app applying a
     // frame late was taken for the user moving a divider.
     guard isCandidate, window.windowId != currentlyManipulatedWithMouseWindowId else { return isCandidate }
+    let grip: CGFloat = 16
+    func isOn(_ rect: Rect, _ point: Point) -> Bool {
+        point.x >= rect.minX - grip && point.x <= rect.maxX + grip && point.y >= rect.minY - grip && point.y <= rect.maxY + grip
+    }
+    // A press that started on an edge of the window's tile, or on its title bar, is the user's whatever the pointer
+    // has done since: an app that redraws slowly (Unity, Brave) leaves the frame well behind a quick pull outwards,
+    // and the pointer is then nowhere near the window it's resizing.
+    if let down = lastLeftMouseDownLocation, let tile = window.lastAppliedLayoutPhysicalRect, isOn(tile, down) {
+        let edge: CGFloat = 24, titleBar: CGFloat = 40
+        let isInside = down.x > tile.minX + edge && down.x < tile.maxX - edge && down.y > tile.minY + titleBar && down.y < tile.maxY - edge
+        if !isInside { return true }
+    }
     guard let rect = try await window.getAxRect(.cancellable) else { return false }
-    let mouse = mouseLocation, grip: CGFloat = 16
-    return mouse.x >= rect.minX - grip && mouse.x <= rect.maxX + grip && mouse.y >= rect.minY - grip && mouse.y <= rect.maxY + grip
+    return isOn(rect, mouseLocation)
 }
 
 /// Same motivation as in monitorFrameNormalized

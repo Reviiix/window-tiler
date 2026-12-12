@@ -944,9 +944,9 @@ final class FrameAnimator {
                 refusals[id] = (shown, now, 1)
                 // Something else moved it (dropped back on its own tile after a drag): it slides home.
                 wasMovedAway = abs(shown.topLeftX - target.topLeftX) > 8 || abs(shown.topLeftY - target.topLeftY) > 8
-                // With the button down that something is the user, dragging a window whose app hasn't told
-                // AeroSpace yet: it's left alone. Every release is followed by a pass that looks again.
-                if wasMovedAway && isLeftMouseButtonPressed {
+                // With the button down that something is the user, dragging or resizing a window whose app hasn't
+                // told AeroSpace yet: it's left alone. Every release is followed by a pass that looks again.
+                if isLeftMouseButtonPressed {
                     refusals[id] = nil
                     return
                 }
