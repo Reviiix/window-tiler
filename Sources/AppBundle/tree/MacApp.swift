@@ -509,9 +509,13 @@ final class MacApp: AbstractApp {
             isTabTrackingStarted = true
             return
         }
-        // A window never seen before (not a tab that was in the back) grows into its tile on its first layout.
+        // A window never seen before (not a tab that was in the back) grows into its tile on its first layout. Not one
+        // the mouse has just dragged out of another window (a torn-off tab): that one is already on screen under the
+        // pointer, and slides to its tile from there.
         windowsToGrowIn.formIntersection(statuses.keys)
-        for window in arrived where !seenBefore.contains(window.windowId) { windowsToGrowIn.insert(window.windowId) }
+        if !isMouseDragJustOver {
+            for window in arrived where !seenBefore.contains(window.windowId) { windowsToGrowIn.insert(window.windowId) }
+        }
         var wentToBack = tiled.filter { statuses[$0.windowId] == .invisible && demotedTabs[$0.windowId] == nil }
         recentlyArrivedWindows = recentlyArrivedWindows.filter {
             now - $0.value < 1.5 && MacWindow.allWindowsMap[$0.key]?.lifeStatus == .alive
