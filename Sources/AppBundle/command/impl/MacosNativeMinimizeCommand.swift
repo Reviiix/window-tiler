@@ -16,6 +16,14 @@ struct MacosNativeMinimizeCommand: Command {
         guard let newState: Bool = try? await !window.isMacosMinimized(.nonCancellable) else { return .fail(io.err(bugPrompt())) }
         window.asMacWindow().setNativeMinimized(newState)
         if newState { // minimize
+            // Frame animation patch: as for a window minimised with its yellow button (normalizeLayoutReason): where
+            // it was is remembered, so it comes back to the same screen and slot, tiled if it was tiled.
+            if let parent = window.windowParentCases, case .standard = window.layoutReason {
+                if parent.kind == .tilingContainer, let workspace = window.nodeWorkspace {
+                    autolayoutRememberSlot(of: window, on: workspace)
+                }
+                window.layoutReason = .macos(prevParentKind: parent.kind)
+            }
             window.bind(to: macosMinimizedWindowsContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
             return .succ
         } else { // unminimize

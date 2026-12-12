@@ -1,0 +1,101 @@
+// testapp <cmdfile> <logfile>: a test app whose windows can be made awkward in the ways real apps are. It is driven by
+// lines appended to cmdfile and reports to logfile. Copy the binary under other names to get several "apps".
+//   open [w=640 h=420 minw= minh= maxw= maxh= incw= inch= slow=<ms> late=<ms> tabs=1]
+//                      -> logs "open <cgWindowId>". inc*: the size snaps to a grid (Terminal). slow: each resize takes
+//                         that long to draw (a heavy app). late: a frame set from outside is only applied
+//                         that much later (an app that's slow to get to its messages). tabs: joins the app's tab group.
+//   close|min|unmin|fs|front <cgId>      close, minimise, un-minimise, toggle native full screen, bring to front
+//   tab <cgId>                           open a new window as a tab of that one -> logs "open <newId>"
+//   hide | unhide | quit
+import AppKit
+let cmdPath = CommandLine.arguments[1], logPath = CommandLine.arguments[2]
+FileManager.default.createFile(atPath: cmdPath, contents: nil); FileManager.default.createFile(atPath: logPath, contents: nil)
+func log(_ s: String) { let h = FileHandle(forWritingAtPath: logPath)!; h.seekToEndOfFile(); h.write((s + "\n").data(using: .utf8)!); h.closeFile() }
+
+final class SlowView: NSView {
+    var slowMs = 0; var label = ""
+    override func draw(_ dirtyRect: NSRect) {
+        if slowMs > 0 { usleep(UInt32(slowMs * 1000)) }
+        NSColor.windowBackgroundColor.setFill(); bounds.fill()
+        (window?.backgroundColor ?? .gray).withAlphaComponent(0.85).setFill(); bounds.insetBy(dx: 6, dy: 6).fill()
+        let text = "\(label)  \(Int(bounds.width))x\(Int(bounds.height))" as NSString
+        text.draw(at: NSPoint(x: 14, y: bounds.height - 30), withAttributes: [.font: NSFont.boldSystemFont(ofSize: 15), .foregroundColor: NSColor.white])
+    }
+}
+final class LateWindow: NSWindow {
+    var lateMs = 0; private var isApplyingLate = false
+    // A frame set through accessibility arrives here. "late" windows put it off, like a busy Chromium window.
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        if lateMs > 0 && !isApplyingLate && !inLiveResize && isVisible {
+            // What was asked for is worked out now and done later, on top of whatever the frame is by then, the way an
+            // app that's slow to get to its messages does it (a late size doesn't bring the old position back).
+            let now = frame
+            let moves = abs(frameRect.minX - now.minX) > 0.5 || abs(frameRect.maxY - now.maxY) > 0.5
+            let resizes = abs(frameRect.width - now.width) > 0.5 || abs(frameRect.height - now.height) > 0.5
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(lateMs)) { [weak self] in self?.applyLate(frameRect, moves, resizes) }
+            return
+        }
+        super.setFrame(frameRect, display: flag)
+    }
+    private func applyLate(_ asked: NSRect, _ moves: Bool, _ resizes: Bool) {
+        var f = frame
+        if resizes { let top = f.maxY; f.size = asked.size; f.origin.y = top - asked.height }
+        if moves { f.origin = NSPoint(x: asked.minX, y: asked.maxY - f.height) }
+        isApplyingLate = true; super.setFrame(f, display: true); isApplyingLate = false
+    }
+}
+final class Delegate: NSObject, NSApplicationDelegate {
+    var windows: [NSWindow] = []; var offset: UInt64 = 0; var n = 0
+    let colors: [NSColor] = [.systemRed, .systemGreen, .systemBlue, .systemOrange, .systemPurple, .systemTeal, .systemPink, .systemBrown]
+    func applicationDidFinishLaunching(_ note: Notification) {
+        Timer.scheduledTimer(withTimeInterval: 0.01, repeats: true) { [weak self] _ in self?.poll() }
+        log("ready \(ProcessInfo.processInfo.processIdentifier)")
+    }
+    func find(_ p: [Substring]) -> NSWindow? { p.dropFirst().first.flatMap { Int($0) }.flatMap { id in windows.first { $0.windowNumber == id } } }
+    func make(_ o: [String: Int]) -> NSWindow {
+        let w = LateWindow(contentRect: NSRect(x: 300 + (n % 8) * 30, y: 300 - (n % 8) * 30, width: o["w"] ?? 640, height: o["h"] ?? 420),
+                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false; w.title = "\(ProcessInfo.processInfo.processName) \(n)"; w.backgroundColor = colors[n % colors.count]
+        w.lateMs = o["late"] ?? 0
+        w.tabbingMode = o["tabs"] == 1 ? .preferred : .disallowed
+        if o["tabs"] == 1 { w.tabbingIdentifier = "testapp" }
+        if o["minw"] != nil || o["minh"] != nil { w.contentMinSize = NSSize(width: o["minw"] ?? 100, height: o["minh"] ?? 100) }
+        if o["maxw"] != nil || o["maxh"] != nil { w.contentMaxSize = NSSize(width: o["maxw"] ?? 10000, height: o["maxh"] ?? 10000) }
+        if o["incw"] != nil || o["inch"] != nil { w.contentResizeIncrements = NSSize(width: o["incw"] ?? 1, height: o["inch"] ?? 1) }
+        let v = SlowView(frame: .zero); v.slowMs = o["slow"] ?? 0
+        v.label = w.title + o.filter { $0.key != "w" && $0.key != "h" }.sorted { $0.key < $1.key }.map { " \($0.key)=\($0.value)" }.joined()
+        w.contentView = v; n += 1
+        windows.append(w)
+        return w
+    }
+    func poll() {
+        guard let h = FileHandle(forReadingAtPath: cmdPath) else { return }
+        h.seek(toFileOffset: offset); let data = h.readDataToEndOfFile(); h.closeFile()
+        guard !data.isEmpty, let text = String(data: data, encoding: .utf8), text.hasSuffix("\n") else { return }
+        offset += UInt64(data.count)
+        for line in text.split(separator: "\n") {
+            let p = line.split(separator: " ")
+            var o: [String: Int] = [:]
+            for kv in p.dropFirst() { let s = kv.split(separator: "="); if s.count == 2, let v = Int(s[1]) { o[String(s[0])] = v } }
+            switch p.first {
+                case "open":
+                    let w = make(o); w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); log("open \(w.windowNumber)")
+                case "tab":
+                    guard let host = find(p) else { log("fail tab"); break }
+                    let w = make(["tabs": 1]); host.addTabbedWindow(w, ordered: .above); w.makeKeyAndOrderFront(nil); log("open \(w.windowNumber)")
+                case "close":
+                    if let w = find(p) { let id = w.windowNumber; w.close(); windows.removeAll { $0 === w }; log("closed \(id)") }
+                case "min": find(p)?.miniaturize(nil); log("did min")
+                case "unmin": find(p)?.deminiaturize(nil); log("did unmin")
+                case "fs": find(p)?.toggleFullScreen(nil); log("did fs")
+                case "front": find(p)?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); log("did front")
+                case "hide": NSApp.hide(nil); log("did hide")
+                case "unhide": NSApp.unhide(nil); NSApp.activate(ignoringOtherApps: true); log("did unhide")
+                case "quit": NSApp.terminate(nil)
+                default: break
+            }
+        }
+    }
+}
+let app = NSApplication.shared; app.setActivationPolicy(.regular)
+let d = Delegate(); app.delegate = d; app.run()

@@ -48,7 +48,7 @@ struct MenuBarLabel: View {
                     .foregroundStyle(finalColor)
                     .frame(width: itemSize, height: itemSize)
             }
-            let style = style ?? viewModel.experimentalUISettings.displayStyle
+            let style = style ?? .squares // frame animation patch: no style menu any more
             switch style {
                 case .monospacedText: getText(for: .monospaced)
                 case .systemText: getText(for: .default)

@@ -26,40 +26,40 @@ enum AxPermissionStatus: Equatable {
 @MainActor func updateTrayText() {
     let sortedMonitors = globalSortedMonitorInfos
     let focus = globalFocus
+    // Frame animation patch: workspaces aren't used in this setup (each screen keeps the one it has), so the menu bar
+    // shows the screens themselves, numbered left to right. A screen's number never changes and there is never an
+    // item that isn't a screen, whatever its workspace happens to be called.
+    let screens: [(number: String, workspace: Workspace)] = sortedMonitors.enumerated().map { (String($0.offset + 1), $0.element.visibleWorkspace) }
     TrayMenuModel.shared.trayText = (activeMode?.takeIf { $0 != mainModeId }?.first.map { "(\($0.uppercased())) " } ?? "") +
-        sortedMonitors
-        .lazy
+        screens
         .map {
-            let hasFullscreenWindows = $0.visibleWorkspace.allLeafWindowsRecursive.contains { $0.isFullscreen }
-            let visibleWorkspaceName = hasFullscreenWindows ? "[\($0.visibleWorkspace.name)]" : $0.visibleWorkspace.name
-            return ($0.visibleWorkspace == focus.workspace && sortedMonitors.count > 1 ? "*" : "") + visibleWorkspaceName
+            let hasFullscreenWindows = $0.workspace.allLeafWindowsRecursive.contains { $0.isFullscreen }
+            let name = hasFullscreenWindows ? "[\($0.number)]" : $0.number
+            return ($0.workspace == focus.workspace && screens.count > 1 ? "*" : "") + name
         }
         .joined(separator: " │ ")
-    TrayMenuModel.shared.workspaces = Workspace.all.map {
-        let apps = $0.allLeafWindowsRecursive.map { $0.app.name?.takeIf { !$0.isEmpty } }.filterNotNil().toSet()
+    TrayMenuModel.shared.workspaces = screens.map { screen in
+        let apps = screen.workspace.allLeafWindowsRecursive.map { $0.app.name?.takeIf { !$0.isEmpty } }.filterNotNil().toSet()
         let dash = " - "
-        let suffix = switch true {
-            case !apps.isEmpty: dash + apps.sorted().joinTruncating(separator: ", ", length: 25)
-            case $0.isVisible: dash + $0.workspaceMonitorInfo.name
-            default: ""
-        }
-        let hasFullscreenWindows = $0.allLeafWindowsRecursive.contains { $0.isFullscreen }
+        let suffix = apps.isEmpty
+            ? dash + screen.workspace.workspaceMonitorInfo.name
+            : dash + apps.sorted().joinTruncating(separator: ", ", length: 25)
         return WorkspaceViewModel(
-            name: $0.name,
+            name: screen.number,
+            workspaceName: screen.workspace.name,
             suffix: suffix,
-            isFocused: focus.workspace == $0,
-            isEffectivelyEmpty: $0.isEffectivelyEmpty,
-            isVisible: $0.isVisible,
-            hasFullscreenWindows: hasFullscreenWindows,
+            isFocused: focus.workspace == screen.workspace,
+            isEffectivelyEmpty: screen.workspace.isEffectivelyEmpty,
+            isVisible: true,
+            hasFullscreenWindows: screen.workspace.allLeafWindowsRecursive.contains { $0.isFullscreen },
         )
     }
-    var items = sortedMonitors.map {
-        let hasFullscreenWindows = $0.visibleWorkspace.allLeafWindowsRecursive.contains { $0.isFullscreen }
-        return TrayItem(
+    var items = screens.map {
+        TrayItem(
             type: .workspace,
-            name: $0.visibleWorkspace.name,
-            isActive: $0.visibleWorkspace == focus.workspace,
-            hasFullscreenWindows: hasFullscreenWindows,
+            name: $0.number,
+            isActive: $0.workspace == focus.workspace,
+            hasFullscreenWindows: $0.workspace.allLeafWindowsRecursive.contains { $0.isFullscreen },
         )
     }
     let mode = activeMode?.takeIf { $0 != mainModeId }?.first.map {
@@ -72,7 +72,10 @@ enum AxPermissionStatus: Equatable {
 }
 
 struct WorkspaceViewModel: Hashable {
+    /// What's shown: the screen's number (frame animation patch).
     let name: String
+    /// The workspace on that screen.
+    let workspaceName: String
     let suffix: String
     let isFocused: Bool
     let isEffectivelyEmpty: Bool

@@ -10,8 +10,12 @@ import Common
         return
     }
     if nativeFocused?.windowId != lastKnownNativeFocusedWindowId {
-        _ = nativeFocused?.focusWindow()
-        lastKnownNativeFocusedWindowId = nativeFocused?.windowId
+        // Frame animation patch: only remembered once focusing it worked. A window that has just been restored from
+        // the Dock is still with the minimised ones on the first look and can't be focused yet; remembered anyway,
+        // it was never tried again, and keyboard commands went to the window that had focus before.
+        if nativeFocused?.focusWindow() != false {
+            lastKnownNativeFocusedWindowId = nativeFocused?.windowId
+        }
     }
     nativeFocused?.macAppUnsafe.lastFocusedNativeWindowOpaqueId = nativeFocused?.windowId
 }

@@ -14,9 +14,11 @@ import Common
 // stacked are put side by side. Manual changes with the same windows are left alone.
 // Only shown windows count: a background macOS tab (with experimental-native-tabs) or a window on another macOS Space
 // doesn't take a slot.
-// On for as long as ~/.config/aerospace/bin/autolayout exists (Leon's program for "Empty" labels and monitor changes).
+// Always on in this build. (It used to depend on a helper program, ~/.config/aerospace/bin/autolayout, which also
+// renamed workspaces to label empty screens and pulled windows back after a monitor was unplugged. The renaming
+// fought AeroSpace and is gone; the menu bar numbers the screens itself, and gatherStrandedWindows() does the rest.)
 
-let isAutolayoutInstalled = FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.config/aerospace/bin/autolayout")
+let isAutolayoutOn = !isUnitTest
 
 private let maxWindowsPerScreen = 4
 
@@ -24,10 +26,11 @@ private let maxWindowsPerScreen = 4
 
 @MainActor
 func applyAutolayoutShapes() {
-    guard isAutolayoutInstalled else { return }
+    guard isAutolayoutOn else { return }
     // Brings the containers' life status up to date, so only windows that are shown count (with
     // experimental-native-tabs, a macOS tab group is one window: its background tabs are invisible).
     for workspace in Workspace.all { workspace.normalizeContainers() }
+    gatherStrandedWindows()
     moveOverflowingNewWindows()
     for workspace in Workspace.all where workspace.isVisible {
         let root = workspace.rootTilingContainer
@@ -43,30 +46,142 @@ func applyAutolayoutShapes() {
         if previous == ids { continue }
         tiledWindowsByWorkspace[workspace.name] = ids
         if ids.isSubset(of: previous) {
-            if windows.count == 2 && !(root.orientation == .h && root.children.count == 2) {
-                arrange(root, windows)
-            }
+            // Two left are always side by side and the same size, whatever the shape they're left over from: the
+            // survivor of a column takes the column's width with it, so a divider that had been moved (by hand, or by
+            // an app resizing itself with the mouse button down) left the two unequal for good.
+            if windows.count == 2 { arrange(root, windows) }
             continue
         }
         guard (2...maxWindowsPerScreen).contains(windows.count) else { continue }
         let newcomers = windows.filter { !previous.contains($0.windowId) }
-        var order = slotOrder(root, ignoring: Set(newcomers.map(\.windowId)))
-        if newcomers.count == 1 {
-            order.insert(newcomers[0], at: windows.count == 4 ? 1 : order.count) // 4: [a, new, b, c] -> [a/new | b/c]
+        let ignored = Set(newcomers.map(\.windowId))
+        var order = slotOrder(root, ignoring: ignored)
+        // Windows coming back (restored from the Dock, their app unhidden) go back to the slots they left.
+        // The last to leave goes back first: each slot was counted without the windows that had left before it
+        // (an app's two windows, hidden together, both left slot 0), so undoing them in reverse rebuilds the shape.
+        let returning = newcomers.filter { returningSlots[$0.windowId] != nil }
+            .sorted { (returningSlots[$0.windowId]?.leftAt ?? 0) > (returningSlots[$1.windowId]?.leftAt ?? 0) }
+        if !returning.isEmpty {
+            order += newcomers.filter { returningSlots[$0.windowId] == nil }
+            for window in returning { order.insert(window, at: min(returningSlots[window.windowId]?.slot ?? 0, order.count)) }
+        } else if newcomers.count == 1 && windows.count == 4 {
+            // The fourth window goes under whichever window has a column to itself, so the two already stacked stay
+            // where they are: [a | b/c] -> [a/new | b/c], and the mirrored [a/b | c] -> [a/b | c/new].
+            func isKept(_ node: TreeNode) -> Bool { (node as? Window).map { !ignored.contains($0.windowId) } ?? true }
+            let firstColumn = root.inhabitedChildren.first(where: isKept) as? TilingContainer
+            let isFirstColumnStacked = (firstColumn?.inhabitedChildren.filter(isKept).count ?? 0) == 2
+            order.insert(newcomers[0], at: isFirstColumnStacked ? 3 : 1)
+        } else if newcomers.count == 2 && order.count == 2 {
+            order = [order[0], newcomers[0], order[1], newcomers[1]] // [a | b] -> [a/new | b/new]: nobody changes side
         } else {
             order += newcomers
         }
         arrange(root, order)
     }
+    returningSlots.removeAll()
     for workspace in Workspace.all { workspace.normalizeContainers() }
+}
+
+/// Where the windows that have left the tiles for a while were (minimised, or their app hidden): the screen, and the
+/// slot in `slotOrder`, and a count that says in what order they left. `returningSlots` holds the slots of the ones
+/// that came back since the last pass.
+@MainActor private var savedSlots: [OpaqueWindowId: (workspace: String, slot: Int, leftAt: Int)] = [:]
+@MainActor private var returningSlots: [OpaqueWindowId: (slot: Int, leftAt: Int)] = [:]
+@MainActor private var leavingCount = 0
+
+@MainActor
+func autolayoutRememberSlot(of window: Window, on workspace: Workspace) {
+    guard isAutolayoutOn, let slot = slotOrder(workspace.rootTilingContainer).firstIndex(of: window) else { return }
+    leavingCount += 1
+    savedSlots[window.windowId] = (workspace.name, slot, leavingCount)
+}
+
+/// The screen a window that left the tiles should come back to, if it's still showing.
+@MainActor
+func autolayoutHome(of window: Window) -> Workspace? {
+    guard let saved = savedSlots[window.windowId] else { return nil }
+    return Workspace.all.first { $0.name == saved.workspace && $0.isVisible }
+}
+
+/// A window that closes while it's away isn't coming back.
+@MainActor
+func autolayoutWindowClosed(_ windowId: OpaqueWindowId) {
+    savedSlots[windowId] = nil
+    returningSlots[windowId] = nil
+}
+
+@MainActor
+func autolayoutWindowReturned(_ window: Window, to workspace: Workspace) {
+    guard let saved = savedSlots.removeValue(forKey: window.windowId), saved.workspace == workspace.name else { return }
+    returningSlots[window.windowId] = (saved.slot, saved.leftAt)
+}
+
+/// The screen is built into its shape again on the next pass, in tree order (after `flatten-workspace-tree`, which is
+/// how the layout is reset by hand).
+@MainActor
+func autolayoutForgetShape(of workspace: Workspace) {
+    // And what this screen's windows were taken to need: found out again if it's still so.
+    for case let window as MacWindow in workspace.rootTilingContainer.allLeafWindowsRecursive {
+        if let id = window.macApp.nativeWindowId(of: window.windowId) { WindowLeastSizes.shared.forget(pid: window.macApp.pid, id: id) }
+    }
+    tiledWindowsByWorkspace[workspace.name] = nil
+}
+
+/// Workspaces aren't switched in this setup, so a window on a workspace no screen is showing can't be reached (its
+/// monitor was unplugged or switched off). Such windows come to the focused screen; from there the usual rules apply
+/// (a full screen passes them on, then they float). Only once the monitors have been as they are for a while: when the
+/// Mac wakes, the monitors come back one at a time, and their windows should be left for them.
+@MainActor private var strandedSince: CFAbsoluteTime? = nil
+@MainActor private var gatherTask: Task<(), any Error>? = nil
+private let strandedGracePeriod: CFTimeInterval = 8
+@MainActor
+private func gatherStrandedWindows() {
+    let stranded = Workspace.all.filter { !$0.isVisible }
+        .flatMap { $0.rootTilingContainer.allLeafWindowsRecursive + $0.floatingWindows }
+    guard !stranded.isEmpty, NSWorkspace.shared.frontmostApplication?.bundleIdentifier != lockScreenAppBundleId else {
+        strandedSince = nil
+        return
+    }
+    let now = CFAbsoluteTimeGetCurrent()
+    guard let since = strandedSince, now - since >= strandedGracePeriod else {
+        if strandedSince == nil { strandedSince = now }
+        if gatherTask == nil {
+            gatherTask = Task.startUnstructured { @MainActor in
+                try? await Task.sleep(for: .milliseconds(Int(strandedGracePeriod * 1000) + 200))
+                gatherTask = nil
+                scheduleCancellableCompleteRefreshSession(.ax("gatherStrandedWindows"))
+            }
+        }
+        return
+    }
+    strandedSince = nil
+    let target = globalFocus.workspace.isVisible ? globalFocus.workspace : mainMonitorInfo.visibleWorkspace
+    for window in stranded {
+        if window.isFloating {
+            window.bindAsFloatingWindow(to: target)
+        } else {
+            window.bind(to: target.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+        }
+    }
 }
 
 /// A macOS tab that came to the front took the tile of `old` (MacApp.applyWindowStatuses): the screen's window set
 /// hasn't really changed, so nothing moves.
 @MainActor
 func autolayoutWindowReplaced(_ old: OpaqueWindowId, by new: OpaqueWindowId) {
+    var wasStillCounted = false
     for (name, ids) in tiledWindowsByWorkspace where ids.contains(old) {
         tiledWindowsByWorkspace[name] = ids.subtracting([old]).union([new])
+        wasStillCounted = true
+    }
+    // The old tab can go to the back a moment before its successor is known for one (a tab opened in a group on a
+    // screen that doesn't have focus), and its screen is laid out without either in between. The successor then
+    // arrives as a newcomer: it goes to the slot the old tab left, not to the end of the shape.
+    // (If it was itself tiled on that screen in between, it's uncounted there, so the next pass takes it for the
+    // returning newcomer it is and rebuilds the shape with it at the slot, rather than leaving three columns.)
+    if let saved = savedSlots.removeValue(forKey: old), !wasStillCounted {
+        returningSlots[new] = (saved.slot, saved.leftAt)
+        tiledWindowsByWorkspace[saved.workspace]?.remove(new)
     }
 }
 
@@ -88,6 +203,10 @@ private func moveOverflowingNewWindows() {
             let wasFocused = window == globalFocus.windowOrNil
             if let target {
                 window.bind(to: target.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+                // It's a newcomer there, even if that's the screen it just left (which hasn't been laid out since):
+                // the shape is rebuilt around it rather than left with a third column.
+                tiledWindowsByWorkspace[target.name]?.remove(window.windowId)
+                returningSlots[window.windowId] = nil // its slot was on the screen it couldn't go back to
             } else {
                 _ = window.bindAsFloatingWindow(to: workspace)
             }
@@ -117,6 +236,11 @@ private func slotOrder(_ root: TilingContainer, ignoring ignored: Set<OpaqueWind
 /// `join-with` would, without moving focus.
 @MainActor
 private func arrange(_ root: TilingContainer, _ windows: [Window]) {
+    logAnimated("arrange \(root.nodeWorkspace?.name ?? "?"): \(windows.map(\.windowId))")
+    // Binding marks a window as the most recently used, so the order they were really used in is put back afterwards
+    // (it decides where focus goes when a window closes).
+    let mostRecentFirst = root.windowsMostRecentFirst
+    defer { for window in mostRecentFirst.reversed() where window.parent != nil { window.markAsMostRecentChild() } }
     for window in windows { window.bind(to: root, adaptiveWeight: 1, index: INDEX_BIND_LAST) }
     root.layout = .tiles
     root.changeOrientation(.h)
@@ -131,5 +255,11 @@ private func arrange(_ root: TilingContainer, _ windows: [Window]) {
             }
         default:
             break
+    }
+}
+
+private extension TreeNode {
+    @MainActor var windowsMostRecentFirst: [Window] {
+        (self as? Window).map { [$0] } ?? _mruChildren.flatMap(\.windowsMostRecentFirst)
     }
 }

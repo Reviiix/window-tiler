@@ -53,7 +53,7 @@ extension AxUiElementMock {
             return .succ(true)
         }
         // Frame animation patch: a modal window (a progress bar or a sheet-like panel that blocks its app) floats.
-        if isAutolayoutInstalled, getIndividual(Ax.modalAttr).valueOrNil == true {
+        if isAutolayoutOn, getIndividual(Ax.modalAttr).valueOrNil == true {
             return .succ(true)
         }
         // Firefox: Picture in Picture window doesn't have minimize button.

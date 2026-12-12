@@ -32,6 +32,7 @@ func runHeavyCompleteRefreshSession(
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
     if !TrayMenuModel.shared.isEnabled { return }
+    let sessionStart = CFAbsoluteTimeGetCurrent() // frame animation patch
     let res = await Result {
         try await $refreshSessionEvent.withValue(event) {
             let nativeFocused = try await getNativeFocusedWindow(.cancellable)
@@ -47,7 +48,16 @@ func runHeavyCompleteRefreshSession(
             updateTrayText()
             SecureInputPanel.shared.refresh()
             try await normalizeLayoutReason()
+            updateFocusCache(nativeFocused) // frame animation patch: a window that just left the minimised ones can be focused now
             if shouldLayoutWorkspaces { try await layoutWorkspaces() }
+        }
+    }
+    let sessionTook = CFAbsoluteTimeGetCurrent() - sessionStart
+    if isAnimatedLogOn {
+        if case .failure = res {
+            logAnimated("refresh (\(event)) cancelled after \(Int(sessionTook * 1000)) ms")
+        } else if sessionTook > 0.3 {
+            logAnimated("refresh (\(event)) took \(Int(sessionTook * 1000)) ms")
         }
     }
     switch res {
@@ -61,6 +71,7 @@ func runHeavyCompleteRefreshSession(
 func runLightSession<T>(
     _ event: RefreshSessionEvent,
     _: RunSessionGuard,
+    syncsFocus: Bool = true, // frame animation patch
     body: @MainActor () async throws -> T,
 ) async throws -> T {
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
@@ -81,7 +92,7 @@ func runLightSession<T>(
         updateTrayText()
         SecureInputPanel.shared.refresh()
         if !event.isFocusFollowsMouse { try await layoutWorkspaces() }
-        if focusBefore != focusAfter {
+        if syncsFocus && focusBefore != focusAfter {
             focusAfter?.nativeFocus() // syncFocusToMacOs
         }
         if !event.isFocusFollowsMouse { scheduleCancellableCompleteRefreshSession(event) }
@@ -127,7 +138,9 @@ private func refresh() async throws {
     // Frame animation patch: windows are registered before closed ones are collected, so a tab coming to the front
     // of a macOS tab group can take the tile of the one that closed (MacApp.applyWindowStatuses).
     for (app, windows) in mapping {
-        try await app.applyWindowStatuses(windows.valueOrNilIfTimeout ?? [:])
+        // An app that didn't answer in time is left as it was, not treated as having no windows (which would wipe
+        // its tab and grow-in state).
+        if let statuses = windows.valueOrNilIfTimeout { try await app.applyWindowStatuses(statuses) }
     }
     for window in MacWindow.allWindows {
         if !aliveWindowIds.contains(window.windowId) && !timedOutApps.contains(window.macApp) {
@@ -158,6 +171,13 @@ func refreshObs(_: AXObserver, _: AXUIElement, notif: CFString, _: UnsafeMutable
            let token: RunSessionGuard = .isServerEnabled
         {
             if (try? await runLightSession(.ax(notif), token) { try await app.refreshWindowsNow() }) != nil { return }
+        }
+        // Frame animation patch: and a window that's minimised or brought back. Focus is left to macOS here: when a
+        // window is minimised it picks the app's next window itself, and AeroSpace raising another would fight it.
+        if notif == kAXWindowMiniaturizedNotification as String || notif == kAXWindowDeminiaturizedNotification as String,
+           let pid, let app = MacApp.allAppsMap[pid], let token: RunSessionGuard = .isServerEnabled
+        {
+            if (try? await runLightSession(.ax(notif), token, syncsFocus: false) { try await normalizeLayoutReason(of: app) }) != nil { return }
         }
         scheduleCancellableCompleteRefreshSession(.ax(notif))
     }

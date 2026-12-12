@@ -38,9 +38,11 @@ func resetManipulatedWithMouseIfPossible() async throws {
         for workspace in Workspace.all {
             workspace.resetResizeWeightBeforeResizeRecursive()
         }
-        // Frame animation patch: re-tile both monitors straight away; a complete refresh may first wait for a slow app.
+        // Frame animation patch: re-tile straight away, whether the window was dropped on another monitor, on its own
+        // screen, or resized. A complete refresh first waits for every app to answer (over a second with a busy one),
+        // and the one scheduled below is cancelled by the next one before it lays anything out.
         // runLightSession schedules the complete refresh itself.
-        if wasDropped, let token: RunSessionGuard = .isServerEnabled,
+        if let token: RunSessionGuard = .isServerEnabled,
            (try? await runLightSession(.resetManipulatedWithMouse, token) {}) != nil
         {
             return
@@ -74,9 +76,23 @@ private func resizeWithMouse(_ window: Window) async throws { // todo cover with
                     (lastAppliedLayoutRect.minY - rect.minY, uParent, 0,                        uOwnIndex),               // Vertical, to the up of the window
                     (rect.maxX - lastAppliedLayoutRect.maxX, rParent, rOwnIndex.map { $0 + 1 }, rParent?.children.count), // Horizontal, to the right of the window
                 ]
-                for (diff, parent, startIndex, untilIndex) in table {
+                // Frame animation patch: an edge only counts as dragged if the button went down on it. A window that
+                // resizes itself while the button is held somewhere inside it (Brave applying a frame late while a
+                // tab is being pressed) isn't the user moving a divider, and mustn't change how the screen is shared.
+                // The left and top edges are where the tile's are, so only a few points inside them count: a press on
+                // a tab or the title bar isn't one on the top edge. The right and bottom edges of a window that
+                // doesn't quite fill its tile (Terminal's text grid) can be further in.
+                let grabbed = lastLeftMouseDownLocation, grip: CGFloat = 24, inside: CGFloat = 6
+                let isGrabbed: [Bool] = [
+                    grabbed.map { (-grip ... inside).contains($0.x - lastAppliedLayoutRect.minX) } ?? true,
+                    grabbed.map { abs($0.y - lastAppliedLayoutRect.maxY) <= grip } ?? true,
+                    grabbed.map { (-grip ... inside).contains($0.y - lastAppliedLayoutRect.minY) } ?? true,
+                    grabbed.map { abs($0.x - lastAppliedLayoutRect.maxX) <= grip } ?? true,
+                ]
+                for (edge, (diff, parent, startIndex, untilIndex)) in table.enumerated() where isGrabbed[edge] {
                     if let parent, let startIndex, let untilIndex, untilIndex - startIndex > 0 && abs(diff) > 5 { // 5 pixels should be enough to fight with accumulated floating precision error
                         let orientation = parent.orientation
+                        logAnimated("divider window=\(window.windowId) edge=\(edge) moved \(diff) (window at \(rect), tile \(lastAppliedLayoutRect), press at \(String(describing: grabbed)))")
 
                         window.parentsWithSelf.lazy
                             .prefix(while: { $0 != parent })
@@ -103,7 +119,8 @@ extension TreeNode {
     fileprivate func getWeightBeforeResize(_ orientation: Orientation) -> CGFloat {
         let currentWeight = getWeight(orientation) // Check assertions
         return getUserData(key: adaptiveWeightBeforeResizeWithMouseKey)
-            ?? (lastAppliedLayoutVirtualRect?.getDimension(orientation) ?? currentWeight)
+            ?? (getUserData(key: fittedShareKey).flatMap { $0.orientation == orientation ? $0.size : nil } // frame animation patch
+                ?? lastAppliedLayoutVirtualRect?.getDimension(orientation) ?? currentWeight)
             .also { putUserData(key: adaptiveWeightBeforeResizeWithMouseKey, data: $0) }
     }
 

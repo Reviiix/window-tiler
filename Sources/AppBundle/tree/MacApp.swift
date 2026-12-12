@@ -40,7 +40,13 @@ final class MacApp: AbstractApp {
         self.axApp = .init(axApp)
         self.pid = nsApp.processIdentifier
         self.rawAppBundleId = nsApp.bundleIdentifier
-        self.appId = nsApp.bundleIdentifier.flatMap { KnownBundleId.init(rawValue: $0) }
+        // Frame animation patch: a browser's installed web apps (YouTube, YouTube Music) run under ids of their own, but
+        // their windows are the browser's and need the same handling (picture-in-picture, the tab-drag exemptions).
+        self.appId = nsApp.bundleIdentifier.flatMap { id in
+            KnownBundleId(rawValue: id)
+                ?? (id.hasPrefix("com.brave.Browser.app.") ? .braveBrowser : nil)
+                ?? (id.hasPrefix("com.google.Chrome.app.") ? .chrome : nil)
+        }
         assert(!axSubscriptions.isEmpty)
         self.appAxSubscriptions = .init(axSubscriptions)
         self.thread = thread
@@ -175,7 +181,7 @@ final class MacApp: AbstractApp {
         }
     }
 
-    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?, growFrom: Rect? = nil) {
+    func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?, growFrom: Rect? = nil, slidesDuringDrag: Bool = false) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
         // Frame animation patch: full layout frames (position and size) go to the per-app FrameAnimator, which decides
         // whether to slide or jump. Everything else first finishes any running slide, then applies as upstream does.
@@ -191,6 +197,7 @@ final class MacApp: AbstractApp {
                     pid: pid,
                     duration: duration,
                     growFrom: growFrom,
+                    slidesDuringDrag: slidesDuringDrag,
                 )
                 return
             }
@@ -200,7 +207,12 @@ final class MacApp: AbstractApp {
             }
             // Position only = hidden in a corner. Recorded only once the move has really happened, so the first full
             // frame after it jumps instead of sliding in from the corner.
-            if size == nil && topLeft != nil { frameAnimator.threadGuarded.markParked(nativeWindowId) }
+            if size == nil && topLeft != nil {
+                frameAnimator.threadGuarded.markParked(nativeWindowId)
+            } else if topLeft == nil {
+                // A size alone is a window being floated: its tile is forgotten, or a late look puts it back there.
+                frameAnimator.threadGuarded.stop(nativeWindowId)
+            }
         }
     }
 
@@ -280,6 +292,20 @@ final class MacApp: AbstractApp {
         }
     }
 
+    /// Frame animation patch: ends the window's slide where it is and forgets the frame it was given, so nothing more
+    /// is written to it (the user sent it into macOS full screen or minimised it).
+    /// Frame animation patch: the window has closed. What was kept about its frame goes with it.
+    func forgetClosedWindow(_ windowId: OpaqueWindowId) {
+        guard let nativeId = nativeWindowId(of: windowId) else { return }
+        WindowLeastSizes.shared.forget(pid: pid, id: nativeId)
+        _ = thread?.runInLoopAsync(job: RunLoopJob(.nonCancellable)) { [frameAnimator] _ in frameAnimator.threadGuarded.windowClosed(nativeId) }
+    }
+
+    func stopFrameAnimation(_ windowId: OpaqueWindowId) {
+        guard let nativeId = nativeWindowId(of: windowId) else { return }
+        _ = withWindowAsync(windowId, .cancellable) { [frameAnimator] _, _ in frameAnimator.threadGuarded.stop(nativeId) }
+    }
+
     func dumpWindowAxInfo(windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> [String: Json] {
         try await withWindow(windowId, cm) { window, job in
             dumpAxRecursive(window, .window)
@@ -311,8 +337,11 @@ final class MacApp: AbstractApp {
     }
 
     func getMacosWindowNativeState(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> MacosWindowNativeState? {
-        try await withWindow(windowId, cm) { window, job in
+        try await withWindow(windowId, cm) { window, job -> MacosWindowNativeState? in
             let (isFullscreen, isMinimized) = window.getMultiple(Ax.isFullscreenAttr, Ax.minimizedAttr)
+            // Frame animation patch: no answer in time (a busy app) doesn't mean "an ordinary window". Read as that, a
+            // busy app's minimised window was given a tile, and the others slid aside for a window that wasn't there.
+            if case .timeout = isMinimized { return nil }
             if isFullscreen.valueOrNil == true { return .nativeFullscreen }
             if isMinimized.valueOrNil == true { return .nativeMinimized }
             return .normal
@@ -339,7 +368,13 @@ final class MacApp: AbstractApp {
         ) { group in
             @MainActor func refreshTheApp(_ app: MacApp) {
                 group.addTask { @Sendable @MainActor in
-                    return (MainActorRef.init(app), try await app.refreshAndGetAliveWindowIds(frontmostAppBundleId: frontmostAppBundleId))
+                    let start = CFAbsoluteTimeGetCurrent()
+                    let result = try await app.refreshAndGetAliveWindowIds(frontmostAppBundleId: frontmostAppBundleId)
+                    let took = CFAbsoluteTimeGetCurrent() - start
+                    if took > 0.15 || result == .timeout {
+                        logAnimated("refresh of \(app.nsApp.localizedName ?? "?") pid=\(app.pid) took \(Int(took * 1000)) ms\(result == .timeout ? ": no answer" : "")")
+                    }
+                    return (MainActorRef.init(app), result)
                 }
             }
             // Register new apps
@@ -412,13 +447,19 @@ final class MacApp: AbstractApp {
                     if !unlisted.isEmpty {
                         let onScreen = Set(((CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]) ?? [])
                             .compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value })
-                        let activeSpace = CGSGetActiveSpace(CGSMainConnectionID())
+                        // The Space each display is showing (one for all of them unless "Displays have separate
+                        // Spaces" is on, when the active one alone would miss the other displays' windows).
+                        let managed = (CGSCopyManagedDisplaySpaces(CGSMainConnectionID())?.takeRetainedValue() as? [[String: Any]]) ?? []
+                        var shownSpaces = Set(managed.compactMap { ($0["Current Space"] as? [String: Any])?["id64"] as? Int })
+                        if shownSpaces.isEmpty { shownSpaces = [CGSGetActiveSpace(CGSMainConnectionID())] }
                         for id in unlisted where !onScreen.contains(id) {
                             let spaces = (CGSCopySpacesForWindows(CGSMainConnectionID(), 7, [id] as CFArray)?.takeRetainedValue() as? [Int]) ?? []
-                            if !spaces.contains(activeSpace) { continue }
+                            if shownSpaces.isDisjoint(with: spaces) { continue }
                             guard let ax = aliveOrInvisible[id]?.ax else { continue }
-                            if ax.getIndividual(Ax.minimizedAttr).valueOrNil == true { continue }
-                            if ax.getIndividual(Ax.isFullscreenAttr).valueOrNil == true { continue }
+                            // Only a window that says it's neither: one that doesn't answer in time is kept.
+                            let (isMinimized, isFullscreen) = ax.getMultiple(Ax.minimizedAttr, Ax.isFullscreenAttr)
+                            if case .timeout = isMinimized { continue }
+                            if isMinimized.valueOrNil == true || isFullscreen.valueOrNil == true { continue }
                             aliveOrInvisible.removeValue(forKey: id)
                         }
                     }
@@ -495,28 +536,55 @@ final class MacApp: AbstractApp {
         // tab included, is registered (alive) before the refresh gets here.
         let shownBefore = shownWindowIds
         let seenBefore = seenWindowIds
+        // (Seen from here on, even if this call is cut short: a new window that was noted to grow in, and did, on a
+        // call that was then cancelled would otherwise be new again on the next one and grow in a second time.)
         seenWindowIds.formUnion(statuses.keys)
         let tiled = shownBefore.compactMap { MacWindow.allWindowsMap[$0] }.filter { $0.parent is TilingContainer }
         var arrived: [MacWindow] = []
         for (windowId, lifeStatus) in statuses {
             guard let window = try await MacWindow.getOrRegister(windowId: windowId, macApp: self) else { continue }
+            // A tiled window going to the back is a tab making way for another: its slot is remembered, for a
+            // successor that only turns up after the screen has been laid out without it (autolayoutWindowReplaced).
+            if lifeStatus == .invisible, window.lifeStatus == .alive, window.parent is TilingContainer, let workspace = window.nodeWorkspace {
+                autolayoutRememberSlot(of: window, on: workspace)
+            }
             window.lifeStatus = lifeStatus
             if lifeStatus == .alive && !shownBefore.contains(windowId) && window.parent is TilingContainer { arrived.append(window) }
             if lifeStatus == .alive { windowsWithTileHandedOn.remove(windowId) } // shown again: its own close counts
         }
-        defer { shownWindowIds = Set(statuses.filter { $0.value == .alive && demotedTabs[$0.key] == nil }.keys) }
+        // What was shown is only kept once this call has run to its end. A refresh cancelled while a
+        // frame was being read below used to keep it anyway: the old tab was then no longer "shown before" and the
+        // new one no longer an arrival, so the hand-over never happened and the group changed places with its
+        // neighbour for good. Now the next refresh starts from the same state and does it.
+        func keepShown() {
+            shownWindowIds = Set(statuses.filter { $0.value == .alive && demotedTabs[$0.key] == nil }.keys)
+        }
         if experimentalNativeTabs || !isTabTrackingStarted {
             isTabTrackingStarted = true
-            return
+            return keepShown()
         }
-        // A window never seen before (not a tab that was in the back) grows into its tile on its first layout.
+        // A window never seen before (not a tab that was in the back) grows into its tile on its first layout. Not one
+        // the mouse has just dragged out of another window (a torn-off tab): that one is already on screen under the
+        // pointer, and slides to its tile from there.
         windowsToGrowIn.formIntersection(statuses.keys)
-        for window in arrived where !seenBefore.contains(window.windowId) { windowsToGrowIn.insert(window.windowId) }
+        // Nor the windows an app opens as it starts: it puts them on screen where it last had them well before it
+        // will take a frame from anyone (0.1 to 0.6 s, while it's busy starting), so by then they've been seen at
+        // full size. Cut down to a strip to grow from, they'd change shape twice; they slide and resize from where
+        // they are instead.
+        let isAppJustLaunched = nsApp.launchDate.map { Date().timeIntervalSince($0) < 4 } ?? false
+        if !isMouseDragJustOver, !isAppJustLaunched {
+            for window in arrived where !seenBefore.contains(window.windowId) { windowsToGrowIn.insert(window.windowId) }
+        }
         var wentToBack = tiled.filter { statuses[$0.windowId] == .invisible && demotedTabs[$0.windowId] == nil }
         recentlyArrivedWindows = recentlyArrivedWindows.filter {
             now - $0.value < 1.5 && MacWindow.allWindowsMap[$0.key]?.lifeStatus == .alive
         }
 
+        if isAnimatedLogOn, !arrived.isEmpty || !wentToBack.isEmpty {
+            logAnimated("statuses pid=\(pid): arrived \(arrived.map(\.windowId)) went to back \(wentToBack.map(\.windowId)) " +
+                "recently arrived \(recentlyArrivedWindows.keys.map { $0 }) shown before \(shownBefore.sorted { "\($0)" < "\($1)" }) " +
+                "statuses \(statuses.map { "\($0.key):\($0.value)" }.sorted())")
+        }
         if !arrived.isEmpty {
             var tiledFrames: [(window: MacWindow, frames: [Rect])] = []
             for window in tiled {
@@ -543,6 +611,7 @@ final class MacApp: AbstractApp {
             recentlyArrivedWindows[windowId] = nil
             takeTile(of: replaced, for: window, now)
         }
+        keepShown()
     }
 
     @MainActor private var recentlyArrivedWindows: [OpaqueWindowId: CFAbsoluteTime] = [:]
@@ -556,19 +625,53 @@ final class MacApp: AbstractApp {
 
     @MainActor private func takeTile(of replaced: MacWindow, for window: MacWindow, _ now: CFAbsoluteTime) {
         guard replaced.parent is TilingContainer, window.parent != nil else { return }
+        logAnimated("take tile: window=\(window.windowId) takes the tile of \(replaced.windowId)")
         windowsToGrowIn.remove(window.windowId) // a tab coming to the front is already the size of its group
         windowsWithTileHandedOn.insert(replaced.windowId) // if it closed, no closing stand-in
+        // (Not if it's already beside the old tab: the refresh that found it can run twice over, and by the second
+        // time the neighbours have been laid out with it in place.)
+        let comesFromElsewhere = window.parent !== replaced.parent
         _ = window.unbindFromParent()
         let slot = replaced.unbindFromParent()
+        // If the old tab went to the back a refresh before this one was known for its successor, the layout has
+        // already shared its room out among its neighbours (each got an equal part). That's taken back, or the
+        // column stays lopsided for good: 262 and 793 points instead of two halves.
+        if comesFromElsewhere, let parent = slot.parent as? TilingContainer, parent.layout == .tiles,
+           let lastPassWithIt = replaced.getUserData(key: fittedShareKey)?.pass, let lastPass = parent.getUserData(key: tilesPassKey),
+           lastPassWithIt < lastPass
+        {
+            let neighbours = parent.inhabitedChildren
+            if !neighbours.isEmpty, slot.adaptiveWeight > 0 {
+                logAnimated("tab hand-over window=\(window.windowId) for=\(replaced.windowId): neighbours give back \(slot.adaptiveWeight); " +
+                    "their weights \(neighbours.map { $0.getWeight(parent.orientation) }), laid out with it at pass \(lastPassWithIt), last pass \(lastPass)")
+                for neighbour in neighbours {
+                    neighbour.setWeight(parent.orientation, neighbour.getWeight(parent.orientation) - slot.adaptiveWeight / CGFloat(neighbours.count))
+                }
+            }
+        }
         window.bind(to: slot.parent, adaptiveWeight: slot.adaptiveWeight, index: slot.index)
+        // It stands where the old tab stood: as far as its neighbours go, it was there when they were last laid out.
+        // (Left with the pass of whatever row it was last laid out in, a second hand-over before the next layout
+        // compared that with this parent's count and could take room back that nobody had taken.)
+        if let parent = slot.parent as? TilingContainer, let pass = parent.getUserData(key: tilesPassKey) {
+            window.putUserData(key: fittedShareKey, data: (parent.orientation, slot.adaptiveWeight, pass))
+        } else {
+            _ = window.cleanUserData(key: fittedShareKey)
+        }
         // A background tab stays next to its group (an invisible window takes no space); a closed one is collected.
         replaced.bind(to: slot.parent, adaptiveWeight: slot.adaptiveWeight, index: slot.index + 1)
+        window.markAsMostRecentChild() // the tab that's shown, not the one behind it, is where focus falls back to
         if replaced.lifeStatus == .alive {
             replaced.lifeStatus = .invisible
             demotedTabs[replaced.windowId] = now
             scheduleRefreshForDemotedTabs()
         }
         autolayoutWindowReplaced(replaced.windowId, by: window.windowId)
+        // The room the group was found to need goes with the tile, if the new front tab is that big too: learnt
+        // afresh for each tab, the neighbour slid over the group and back on the first switch to every one.
+        if let old = nativeWindowId(of: replaced.windowId), let new = nativeWindowId(of: window.windowId), let shown = windowServerRect(new) {
+            WindowLeastSizes.shared.inherit(pid: pid, from: old, to: new, ifAtLeast: shown.size)
+        }
     }
 
     private var bgTabsScheduledForPrune: Set<UInt32> = []
@@ -739,7 +842,7 @@ private func disableAnimations<T>(app: AXUIElement, _ job: RunLoopJob, _ body: (
 // ease-out curve, stepped by a timer on the app's own AX thread (so different apps animate in parallel).
 // Duration: `defaults write bobko.aerospace FrameAnimationDurationMs -int 200` (0 turns animation off). Default 200.
 //
-// A window that has just opened grows into its tile instead, from the screen edge it's on (see growInStart).
+// A window that has just opened grows into its tile instead, from the tile's top or left edge (see growInStart).
 // It jumps instead of sliding when: the window was just hidden in a corner or starts mostly off screen, the left mouse
 // button is down (the user is dragging or resizing), the target is the one the window was last slid to (windows that
 // snap their own size, like Terminal's text grid, would otherwise re-slide on every layout pass), or the app is too
@@ -753,6 +856,46 @@ var frameAnimationDuration: CFTimeInterval {
 
 /// Windows that are sliding (or just finished), so movedObs/resizedObs can ignore the notifications the slide causes.
 /// Written on app AX threads, read there too; guarded by a lock.
+/// Frame animation patch: the smallest size each window has shown it will go to, learned when a window stays bigger
+/// than its tile however often it's corrected (FrameAnimator.checkLater). The layout gives such a window the room it
+/// needs and its neighbours the rest (TilingContainer.fittedSizes), instead of leaving it lying over them or poking
+/// off the screen: a Unity editor won't go narrower than 875 points, and half the laptop's screen is 736.
+/// Read on the main thread, written on the apps' accessibility threads.
+final class WindowLeastSizes: @unchecked Sendable {
+    static let shared = WindowLeastSizes()
+    private let lock = NSLock()
+    private var sizes: [UInt64: CGSize] = [:]
+
+    private static func key(_ pid: pid_t, _ id: UInt32) -> UInt64 { UInt64(UInt32(bitPattern: pid)) << 32 | UInt64(id) }
+
+    /// A zero width or height: no limit known that way.
+    func get(pid: pid_t, id: UInt32) -> CGSize { lock.withLock { sizes[Self.key(pid, id)] ?? .zero } }
+
+    /// True if that's news.
+    func note(pid: pid_t, id: UInt32, width: CGFloat, height: CGFloat) -> Bool {
+        lock.withLock {
+            let old = sizes[Self.key(pid, id)] ?? .zero
+            let new = CGSize(width: width > 0 ? width : old.width, height: height > 0 ? height : old.height)
+            sizes[Self.key(pid, id)] = new
+            logAnimated("least-size note window=\(id) pid=\(pid) \(old) -> \(new)")
+            return abs(new.width - old.width) > 1 || abs(new.height - old.height) > 1
+        }
+    }
+
+    func forget(pid: pid_t, id: UInt32) { lock.withLock { sizes[Self.key(pid, id)] = nil } }
+
+    /// `new` takes over what's known of `old`, unless it has a limit of its own or is smaller than that right now.
+    func inherit(pid: pid_t, from old: UInt32, to new: UInt32, ifAtLeast shown: CGSize) {
+        lock.withLock {
+            guard let size = sizes[Self.key(pid, old)], sizes[Self.key(pid, new)] == nil,
+                  shown.width >= size.width - 1, shown.height >= size.height - 1
+            else { return }
+            sizes[Self.key(pid, new)] = size
+            logAnimated("least-size inherit window=\(new) from=\(old) \(size)")
+        }
+    }
+}
+
 final class AnimatingWindowRegistry: @unchecked Sendable {
     static let shared = AnimatingWindowRegistry()
     private let lock = NSLock()
@@ -792,22 +935,72 @@ final class FrameAnimator {
         var current: Rect
         /// Long trips (to another screen) speed up and slow down gently; short ones ease out.
         var isLongTrip: Bool = false
+        /// Speeds up gently as well as slowing down gently (a long trip that starts from rest).
+        var easesIn: Bool = false
+        var display: CGDirectDisplayID = 0
+        /// Set for a slide that began while the user was dragging another window (the one it swapped places with):
+        /// which press of the mouse button that was. It carries on through that press, and no other.
+        var startedDuringPress: UInt32? = nil
+        var writtenSize: CGSize? = nil
+        var writtenTopLeft: CGPoint? = nil
+        /// The position of this step has been written a second time (see the landing timer).
+        var didRewritePosition = false
+
+        var resizes: Bool { abs(to.width - from.width) >= 0.5 || abs(to.height - from.height) >= 0.5 }
+        /// The right (bottom) edge travels less than the left (top) one, so it's the edge to hold steady: see step().
+        var anchorsRight: Bool { resizes && abs(to.maxX - from.maxX) + 0.5 < abs(to.minX - from.minX) }
+        var anchorsBottom: Bool { resizes && abs(to.maxY - from.maxY) + 0.5 < abs(to.minY - from.minY) }
+        /// Set when the app won't take the sizes it's asked for where the window is (see step()).
+        var isSizeStuck = false
+        /// Grows away from an edge it holds steady (to the left with its right edge fixed, or upwards).
+        var growsFromAnchor: Bool { anchorsRight && to.width > from.width + 0.5 || anchorsBottom && to.height > from.height + 0.5 }
+        var followsShownSize: Bool { (anchorsRight || anchorsBottom) && !growsFromAnchor && !isSizeStuck && !isLongTrip }
+        var leapfrogs: Bool { growsFromAnchor && !isSizeStuck && !isLongTrip }
+        /// The size the window server had when the position was last written, and when a size it hasn't shown yet was
+        /// first asked for.
+        var shownSize: CGSize? = nil
+        var sizeAskedAt: CFAbsoluteTime? = nil
+        /// How many sizes in a row a leapfrogging slide has waited for in vain.
+        var sizeMisses = 0
+        /// The slide is over, bar waiting for the last size to show (until `landingDeadline`): `landingSize`, which
+        /// is the tile's unless the app stops short of it.
+        var landingDeadline: CFAbsoluteTime? = nil
+        var landingSize: CGSize? = nil
     }
 
     private var animations: [UInt32: Animation] = [:]
     private var lastTargets: [UInt32: Rect] = [:]
     private var parked: Set<UInt32> = []
+    /// Where a window was last seen when it wasn't where its tile says, and how often that's been corrected.
+    private var refusals: [UInt32: (shown: Rect, time: CFAbsoluteTime, tries: Int)] = [:]
+    /// The tile a window was last asked into again because its size was a little out (see checkLater).
+    private var smallSizeFixes: [UInt32: Rect] = [:]
+    /// Windows that were asked smaller first for a size a little too big, and came back the same size (see look).
+    private var windowsShrinkingFirstDidNothingFor: Set<UInt32> = []
+    /// The late looks at a window that are still to come (checkLater): for which tile, which run of them it is, how
+    /// often that run and the ones it took over from have corrected the window, and the size it had at the last look.
+    private var checkChains: [UInt32: (target: Rect, run: Int, corrections: Int, lastSize: CGSize?)] = [:]
+    private var checkRuns = 0
     private var timer: CFRunLoopTimer? = nil
+    private var landingTimer: CFRunLoopTimer? = nil
+    private var ticker: DisplayTicker? = nil
+    private var lastTick: CFAbsoluteTime = 0
     private var app: AXUIElement? = nil
     private var pid: pid_t = 0
     private var didTurnOffEnhancedUserInterface = false
     private static let frameInterval: CFTimeInterval = 1.0 / 120
     private static let slowStepLimit: CFTimeInterval = 0.05
+    private static let tickerSilence: CFTimeInterval = 0.04
+    private static let landingTime: CFTimeInterval = 0.06
+    private static let sizeStuckTime: CFTimeInterval = 0.05
     private static let slowStepsBeforeGivingUp = 3
     private static let longTripDistance: CGFloat = 600
     private var slowSteps = 0
 
-    func animate(_ window: AXUIElement, id: UInt32, to target: Rect, app: AXUIElement, pid: pid_t, duration: CFTimeInterval, growFrom: Rect? = nil) {
+    func animate(
+        _ window: AXUIElement, id: UInt32, to target: Rect, app: AXUIElement, pid: pid_t, duration: CFTimeInterval,
+        growFrom: Rect? = nil, slidesDuringDrag: Bool = false,
+    ) {
         self.app = app
         self.pid = pid
         // A new window grows into its tile from `growFrom` (apps with a minimum size start at that size instead).
@@ -816,7 +1009,8 @@ final class FrameAnimator {
             parked.remove(id)
             lastTargets[id] = target
             jump(window, start)
-            animations[id] = Animation(window: window, from: start, to: target, start: CFAbsoluteTimeGetCurrent(), duration: duration, current: start)
+            animations[id] = Animation(window: window, from: start, to: target, start: CFAbsoluteTimeGetCurrent(), duration: duration,
+                                       current: start, display: target.center.display ?? CGMainDisplayID())
             AnimatingWindowRegistry.shared.markAnimating(pid: pid, id: id)
             startTimerIfNeeded()
             return
@@ -826,21 +1020,82 @@ final class FrameAnimator {
         let wasParked = parked.remove(id) != nil
         let repeatsLastTarget = animations[id] == nil && lastTargets[id]?.isClose(to: target) == true
         lastTargets[id] = target
-        guard let from = animations[id]?.current ?? getAxRect(window: window),
-              !from.isClose(to: target), !wasParked, !repeatsLastTarget, !isLeftMouseButtonPressed, from.isMostlyOnScreen
+        // A window at rest that's asked for the frame it already has (every window but the one that changed, on every
+        // layout pass) costs one look at the window server instead of four writes to its app.
+        var wasMovedAway = false
+        if repeatsLastTarget, !wasParked, let shown = windowServerRect(id) {
+            if shown.isClose(to: target) {
+                refusals[id] = nil
+                return
+            }
+            // Not where it was put. If it's exactly where the last try left it, the app won't take the frame (a
+            // minimum size, Terminal's text grid): trying again changes nothing. A window that's a long way out is
+            // tried again, in case the app was only busy or dropped the frame (Brave), but less and less often: after
+            // 1 s, 2 s, 4 s and so on up to every 30 s, so an app that really won't take it isn't pestered.
+            let now = CFAbsoluteTimeGetCurrent()
+            if let last = refusals[id], last.shown.isClose(to: shown) {
+                let mayRetry = shown.isClearlyOff(from: target) && now - last.time > min(30, pow(2, Double(last.tries - 1)))
+                if !mayRetry { return }
+                refusals[id] = (shown, now, last.tries + 1)
+                logAnimated("retry window=\(id) try \(last.tries + 1): at \(shown), tile \(target)")
+            } else {
+                refusals[id] = (shown, now, 1)
+                // Something else moved it (dropped back on its own tile after a drag): it slides home.
+                wasMovedAway = abs(shown.topLeftX - target.topLeftX) > 8 || abs(shown.topLeftY - target.topLeftY) > 8
+                // With the button down that something is the user, dragging or resizing a window whose app hasn't
+                // told AeroSpace yet: it's left alone. Every release is followed by a pass that looks again.
+                if isLeftMouseButtonPressed {
+                    refusals[id] = nil
+                    return
+                }
+            }
+        } else if !repeatsLastTarget {
+            refusals[id] = nil
+        }
+        let wasRunning = animations[id] != nil
+        guard let from = animations[id]?.current ?? getAxRect(window: window) else {
+            // No answer (a busy app). Nothing was applied, so the next pass starts afresh rather than counting this
+            // as a frame the window was given.
+            lastTargets[id] = nil
+            refusals[id] = nil
+            return stopTimerIfIdle()
+        }
+        // Already there (a window that was tiled before AeroSpace started, or one whose tile came back).
+        if !wasRunning, from.isClose(to: target), !wasParked { return }
+        // A window that has just gone into macOS full screen or been minimised is still in the tiles until the next
+        // complete refresh notices. Writing its tile's frame to it now would fight the system's own animation.
+        if isOutOfTiles(window) {
+            forget(id)
+            return stopTimerIfIdle()
+        }
+        guard !from.isClose(to: target), !wasParked, !repeatsLastTarget || wasMovedAway, from.isMostlyOnScreen,
+              !isLeftMouseButtonPressed || slidesDuringDrag
         else {
-            if animations.removeValue(forKey: id) != nil { AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id) }
-            jump(window, target)
-            if !repeatsLastTarget { checkLater(window, id: id, target) }
+            animations[id] = nil
+            // Asking smaller first is for a window that has already refused this tile, not for one being given a
+            // new one: on every pass of a quick divider drag it made the neighbour flinch 60 points narrower.
+            if wasRunning { jump(window, target, id: id) } else { correct(window, id: id, from: from, to: target, shrinksFirst: repeatsLastTarget) }
+            // A window that still isn't in its tile after two tries is tried again now and then (above), but not
+            // looked at three more times after each one: for a window that can never fit, that was four corrections
+            // every 30 s for good.
+            if !repeatsLastTarget || (refusals[id]?.tries ?? 1) <= 2 { checkLater(window, id: id, target) }
             stopTimerIfIdle()
             return
         }
         // A long trip (to another screen) takes longer, so it reads as a move rather than a jump: up to twice as long.
+        // Windows re-tiled on one screen all keep the same timing, however far each goes, so shared edges stay together.
         let distance = hypot(target.center.x - from.center.x, target.center.y - from.center.y)
-        let isLongTrip = distance > Self.longTripDistance
+        let fromDisplay = from.center.display, toDisplay = target.center.display
+        let isLongTrip = distance > Self.longTripDistance && fromDisplay != toDisplay
         let tripDuration = isLongTrip ? duration * (1 + min(1, (distance - Self.longTripDistance) / 1600)) : duration
+        // A slide that's sent somewhere else on the way is already moving: it carries on at speed rather than
+        // stopping to speed up again.
+        let isAlreadyMoving = animations[id] != nil
+        // Stepped in time with the faster of the screens it's on.
+        let display = [fromDisplay, toDisplay].compactMap { $0 }.max { $0.refreshRate < $1.refreshRate } ?? CGMainDisplayID()
         animations[id] = Animation(window: window, from: from, to: target, start: CFAbsoluteTimeGetCurrent(), duration: tripDuration,
-                                   current: from, isLongTrip: isLongTrip)
+                                   current: from, isLongTrip: isLongTrip, easesIn: isLongTrip && !isAlreadyMoving, display: display,
+                                   startedDuringPress: slidesDuringDrag && isLeftMouseButtonPressed ? leftMouseDownCount : nil)
         AnimatingWindowRegistry.shared.markAnimating(pid: pid, id: id)
         startTimerIfNeeded()
     }
@@ -848,19 +1103,45 @@ final class FrameAnimator {
     func markParked(_ id: UInt32) {
         parked.insert(id)
         lastTargets[id] = nil
+        refusals[id] = nil
     }
 
     /// Ends a running slide where it is (the window is going fullscreen, minimised or closed).
     func stop(_ id: UInt32) {
-        if animations.removeValue(forKey: id) != nil { AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id) }
+        forget(id)
         stopTimerIfIdle()
     }
 
-    /// Ends a running slide at its target (another frame change is about to be applied on top of it).
+    /// Drops everything known about a window's frame: its slide, and the tile it was last given, so the late checks
+    /// leave it alone and the next frame it's given is applied afresh.
+    private func forget(_ id: UInt32) {
+        if animations.removeValue(forKey: id) != nil { AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id) }
+        lastTargets[id] = nil
+        refusals[id] = nil
+        checkChains[id] = nil
+        smallSizeFixes[id] = nil
+    }
+
+    /// The window has closed: nothing about it is kept.
+    func windowClosed(_ id: UInt32) {
+        forget(id)
+        parked.remove(id)
+        windowsShrinkingFirstDidNothingFor.remove(id)
+        stopTimerIfIdle()
+    }
+
+    /// In macOS full screen, or minimised (or on its way there): not a window to write a tile's frame to.
+    private func isOutOfTiles(_ window: AXUIElement) -> Bool {
+        let (isFullscreen, isMinimized) = window.getMultiple(Ax.isFullscreenAttr, Ax.minimizedAttr)
+        return isFullscreen.valueOrNil == true || isMinimized.valueOrNil == true
+    }
+
+    /// Ends a running slide at its target (another frame change is about to be applied on top of it, or the user
+    /// pressed the mouse button).
     func finish(_ id: UInt32) {
         if let animation = animations.removeValue(forKey: id) {
-            jump(animation.window, animation.to)
-            AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
+            jump(animation.window, animation.to, id: id)
+            checkLater(animation.window, id: id, animation.to) // a window that's then parked is left alone: lastTargets is cleared
         }
         stopTimerIfIdle()
     }
@@ -876,65 +1157,304 @@ final class FrameAnimator {
     }
 
     private func startTimerIfNeeded() {
+        // One step for each frame the screen draws: a step the screen never shows is a wasted redraw for the app (two
+        // of them per frame on a 60 Hz screen at the old fixed 120 Hz), and steps out of time with the screen show as
+        // uneven movement. Each step starts just after a frame, so its writes have the whole frame to land together.
+        let display = animations.values.map(\.display).max { $0.refreshRate < $1.refreshRate } ?? CGMainDisplayID()
+        if ticker == nil {
+            ticker = DisplayTicker(runLoop: CFRunLoopGetCurrent()) { [weak self] in
+                guard let self, self.timer != nil else { return }
+                self.lastTick = CFAbsoluteTimeGetCurrent()
+                self.step()
+            }
+        }
+        ticker?.start(on: display)
         if timer != nil { return }
         // Turned off once for the whole slide rather than on every step (upstream does it per frame change).
         if let app, app.getIndividual(Ax.enhancedUserInterfaceAttr).valueOrNil == true {
             app.set(Ax.enhancedUserInterfaceAttr, false)
             didTurnOffEnhancedUserInterface = true
         }
-        let timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent(), Self.frameInterval, 0, 0) { [weak self] _ in
-            self?.step()
+        // The timer only steps while the screen isn't telling us about its frames (before the first one, or never).
+        let timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + Self.frameInterval, Self.frameInterval, 0, 0) { [weak self] _ in
+            guard let self, CFAbsoluteTimeGetCurrent() - self.lastTick > Self.tickerSilence else { return }
+            self.step()
         }
         CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .commonModes)
         self.timer = timer
+        // Looks every millisecond for a size that has just shown up, to put the window where that size belongs (see
+        // step()). A look is a few microseconds.
+        let landingTimer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.001, 0.001, 0, 0) { [weak self] _ in
+            guard let self else { return }
+            var landed: Set<UInt32> = []
+            for (id, animation) in self.animations where animation.followsShownSize || animation.leapfrogs && animation.sizeAskedAt != nil {
+                guard let shown = windowServerRect(id)?.size, let last = animation.shownSize,
+                      abs(shown.width - last.width) >= 1 || abs(shown.height - last.height) >= 1
+                else { continue }
+                if animation.leapfrogs {
+                    self.animations[id]?.sizeAskedAt = nil
+                    self.animations[id]?.shownSize = shown
+                    self.animations[id]?.sizeMisses = 0
+                    landed.insert(id)
+                } else {
+                    _ = self.placeForShownSize(id)
+                }
+            }
+            // Its next step starts the moment the last one shows. Only its own: the app's other slides keep to the
+            // screen's frames, and an extra step would be a redraw nobody sees.
+            if !landed.isEmpty { self.step(only: landed) }
+            // AppKit keeps a window's title bar clear of the menu bar of the screen it takes the window to be on, and
+            // on the way up to another screen it sometimes applies that to a position it was given: the window drops
+            // back under the menu bar for a frame, a flash of the whole window a hand's width lower. Seen within a
+            // millisecond here and put right, before the screen has drawn it. Once per step: a window that's really
+            // being held there (its title bar would be half under the menu bar) isn't argued with.
+            for (id, animation) in self.animations where animation.isLongTrip && !animation.didRewritePosition {
+                guard let asked = animation.writtenTopLeft, let shown = windowServerRect(id),
+                      abs(shown.topLeftX - asked.x) > 2 || abs(shown.topLeftY - asked.y) > 2
+                else { continue }
+                animation.window.set(Ax.topLeftCornerAttr, Point(x: asked.x, y: asked.y))
+                self.animations[id]?.didRewritePosition = true
+            }
+        }
+        CFRunLoopAddTimer(CFRunLoopGetCurrent(), landingTimer, .commonModes)
+        self.landingTimer = landingTimer
+    }
+
+    /// Writes the position that holds the steadier edges of a slide where they should be, given the size the window
+    /// server is showing right now. False if the write failed.
+    private func placeForShownSize(_ id: UInt32) -> Bool {
+        guard var animation = animations[id], let shown = windowServerRect(id)?.size else { return true }
+        let frame = animation.current
+        let topLeft = CGPoint(
+            x: (animation.anchorsRight ? frame.maxX - shown.width : frame.topLeftX).rounded(),
+            y: (animation.anchorsBottom ? frame.maxY - shown.height : frame.topLeftY).rounded(),
+        )
+        if let last = animation.shownSize, abs(shown.width - last.width) >= 1 || abs(shown.height - last.height) >= 1 {
+            animation.sizeAskedAt = nil // the app is taking sizes
+        }
+        animation.shownSize = shown
+        var isAlive = true
+        if animation.writtenTopLeft.map({ abs($0.x - topLeft.x) >= 0.5 || abs($0.y - topLeft.y) >= 0.5 }) ?? true {
+            isAlive = animation.window.set(Ax.topLeftCornerAttr, Point(x: topLeft.x, y: topLeft.y))
+            animation.writtenTopLeft = topLeft
+        }
+        animations[id] = animation
+        return isAlive
     }
 
     private func stopTimerIfIdle() {
         guard animations.isEmpty, let timer else { return }
         CFRunLoopTimerInvalidate(timer)
         self.timer = nil
+        if let landingTimer { CFRunLoopTimerInvalidate(landingTimer) }
+        landingTimer = nil
+        ticker?.stop()
         if didTurnOffEnhancedUserInterface, let app {
             app.set(Ax.enhancedUserInterfaceAttr, true)
             didTurnOffEnhancedUserInterface = false
         }
     }
 
-    private func step() {
-        // The user grabbed something: hand over immediately so a drag or resize is never fought or misread.
-        if isLeftMouseButtonPressed { return finishAll() }
+    /// `only`: just these windows' slides (one whose size has just shown), not a step in time with the screen.
+    private func step(only: Set<UInt32>? = nil) {
+        // The user grabbed something: hand over immediately so a drag or resize is never fought or misread. Slides that
+        // the drag itself set off (a window making room for the dragged one) carry on.
+        if isLeftMouseButtonPressed {
+            let press = leftMouseDownCount
+            for (id, animation) in animations where animation.startedDuringPress != press { finish(id) }
+            if animations.isEmpty { return }
+        }
         let stepStart = CFAbsoluteTimeGetCurrent()
-        for (id, animation) in animations {
+        for (id, animation) in animations where only?.contains(id) ?? true {
             let progress = min(1, (stepStart - animation.start) / animation.duration)
-            if progress >= 1 {
+            // At the end of a slide that follows the size being shown, the last size is asked for and given a moment to
+            // show, so the window's last move lands with it.
+            if progress >= 1, animation.followsShownSize, animation.landingDeadline == nil {
+                var landing = animation
+                landing.landingDeadline = stepStart + Self.landingTime
+                landing.current = animation.to
+                if animation.writtenSize.map({ abs($0.width - animation.to.width) >= 0.5 || abs($0.height - animation.to.height) >= 0.5 }) ?? true {
+                    _ = animation.window.set(Ax.sizeAttr, animation.to.size)
+                    landing.writtenSize = animation.to.size
+                }
+                // What the app says it has now is all it's going to show: a window that stops short of its tile
+                // (Terminal, at its text grid) was waited on for the whole of the landing time, and then hopped.
+                landing.landingSize = animation.window.getIndividual(Ax.sizeAttr).valueOrNil ?? animation.to.size
+                animations[id] = landing
+                _ = placeForShownSize(id)
+                continue
+            }
+            if let deadline = animation.landingDeadline, stepStart < deadline, let shown = windowServerRect(id)?.size,
+               let last = animation.landingSize, abs(shown.width - last.width) > 1 || abs(shown.height - last.height) > 1
+            {
+                continue // still waiting for the last size
+            }
+            if progress >= 1, animation.leapfrogs, let askedAt = animation.sizeAskedAt, stepStart - askedAt <= Self.sizeStuckTime {
+                continue // the last step but one hasn't shown yet
+            }
+            // A slide that waits for each size to show takes steps as long as the app takes to redraw. With a slow
+            // app they'd be few and huge, the steady edge a third of the screen out; so a step only goes so far, and
+            // such a slide runs a little over time instead.
+            let leapLimit = max(120, 0.22 * max(abs(animation.to.topLeftX - animation.from.topLeftX), abs(animation.to.topLeftY - animation.from.topLeftY)))
+            let leapLeft = max(abs(animation.to.topLeftX - animation.current.topLeftX), abs(animation.to.topLeftY - animation.current.topLeftY))
+            if progress >= 1, !(animation.leapfrogs && leapLeft > leapLimit) {
                 animations[id] = nil
                 _ = try? setFrame(animation.window, animation.to.topLeftCorner, animation.to.size, RunLoopJob(.nonCancellable))
                 // Apps keep a window inside the screen it's on (Terminal): a size that only fits at the destination is
                 // cut down until the window gets there. Ask for it again once it's there.
                 if animation.isLongTrip { animation.window.set(Ax.sizeAttr, animation.to.size) }
                 AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
-                checkLater(animation.window, id: id, animation.to, delays: [0.08, 0.3, 0.6, 1.0])
+                checkLater(animation.window, id: id, animation.to, delays: [0.08, 0.3, 0.6, 1.0, 2.0])
                 continue
             }
-            let eased = animation.isLongTrip
+            let eased = animation.easesIn
                 ? CGFloat(progress < 0.5 ? 4 * pow(progress, 3) : 1 - pow(-2 * progress + 2, 3) / 2) // ease-in-out cubic
                 : CGFloat(1 - pow(1 - progress, 3)) // ease-out cubic
-            let frame = animation.from.interpolated(to: animation.to, eased)
-            // Resizing is what's slow for most apps (they redraw), so the size is only written when it changes.
-            let isResizing = abs(frame.width - animation.current.width) >= 0.5 || abs(frame.height - animation.current.height) >= 0.5
-            // A failed write means the window is gone (closed, or its app quit).
-            guard isResizing ? animation.window.set(Ax.sizeAttr, frame.size) : animation.window.set(Ax.topLeftCornerAttr, frame.topLeftCorner) else {
-                animations[id] = nil
-                AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
+            var frame = animation.from.interpolated(to: animation.to, eased)
+            if animation.isLongTrip {
+                // On the way to another screen a window pokes past the edge of the one it's leaving, and an app won't
+                // take most sizes for a window in that state (AppKit refuses them outright, or holds the window
+                // under the menu bar while it resizes, and the window arrives still the size of its old tile). So the
+                // trip is in up to three parts: what has to shrink shrinks where the window is, then the window only
+                // moves (the cheapest thing for its app to keep up with), then what has to grow grows once it's there.
+                let from = animation.from, to = animation.to
+                let shrinks = to.width < from.width - 0.5 || to.height < from.height - 0.5
+                let grows = to.width > from.width + 0.5 || to.height > from.height + 0.5
+                let moveStart = shrinks ? 0.15 : 0, moveEnd = grows ? 0.85 : 1
+                let t = min(1, max(0, (progress - moveStart) / (moveEnd - moveStart)))
+                func eased(_ t: Double) -> CGFloat {
+                    CGFloat(animation.easesIn ? (t < 0.5 ? 4 * pow(t, 3) : 1 - pow(-2 * t + 2, 3) / 2) : 1 - pow(1 - t, 3))
+                }
+                // Off the main display to one above or below it, the window goes up (or down) first and across
+                // after, in an arc: straight up is the shortest way to get clear of the main display, which keeps the
+                // skip described at clearOfMainDisplayOnceMostlyOff short.
+                let main = CGDisplayBounds(CGMainDisplayID())
+                let leavesMainVertically = main.contains(from.center.asCGPoint) && (to.maxY <= main.minY + 1 || to.minY >= main.maxY - 1)
+                let movedX = eased(leavesMainVertically ? max(0, (t - 0.3) / 0.7) : t)
+                let movedY = eased(leavesMainVertically ? min(1, t / 0.6) : t)
+                let shrunk = shrinks ? CGFloat(min(1, progress / moveStart)) : 1
+                let grown = grows ? CGFloat(max(0, (progress - moveEnd) / (1 - moveEnd))) : 0
+                frame = Rect(
+                    topLeftX: from.topLeftX + (to.topLeftX - from.topLeftX) * movedX,
+                    topLeftY: from.topLeftY + (to.topLeftY - from.topLeftY) * movedY,
+                    width: from.width + (to.width - from.width) * (to.width < from.width ? shrunk : grown),
+                    height: from.height + (to.height - from.height) * (to.height < from.height ? shrunk : grown),
+                )
+                frame = frame.clearOfMainDisplayOnceMostlyOff(towards: to)
+                // Having skipped ahead, it waits there for the rest of the way to catch up rather than coming back.
+                let last = animation.current
+                frame.topLeftX = to.topLeftX < from.topLeftX ? min(frame.topLeftX, last.topLeftX) : max(frame.topLeftX, last.topLeftX)
+                frame.topLeftY = to.topLeftY < from.topLeftY ? min(frame.topLeftY, last.topLeftY) : max(frame.topLeftY, last.topLeftY)
+            }
+            if animation.leapfrogs {
+                let leap = max(abs(frame.topLeftX - animation.current.topLeftX), abs(frame.topLeftY - animation.current.topLeftY))
+                if leap > leapLimit { frame = animation.current.interpolated(to: frame, leapLimit / leap) }
+            }
+            var updated = animation
+            // A size and a position can't be written together, and they don't show up together either: a position
+            // shows at once, a size about a frame later (the app redraws first). A slide that only moves or only
+            // resizes is exact. One that does both, with its right or bottom edge the steadier one (a window growing
+            // to the left into the space its neighbour left), would show that edge a whole step out on every frame,
+            // 250 px at the start of a slide. So there the size is asked for first, and the position is written for
+            // whatever size the window server is showing, again each time a new size shows up (landingTimer): the
+            // steady edge stays put and the other one moves as the sizes land.
+            if animation.followsShownSize {
+                var isAlive = true
+                let isNewSize = animation.writtenSize.map({ abs($0.width - frame.width) >= 0.5 || abs($0.height - frame.height) >= 0.5 }) ?? true
+                // An app that won't take a size that doesn't fit its screen from where the window is (Terminal), or
+                // that is at its smallest or largest, never shows the sizes asked for: the window would wait for ever.
+                // After a few frames of that, the slide goes on as an ordinary one.
+                if let askedAt = animation.sizeAskedAt, stepStart - askedAt > Self.sizeStuckTime {
+                    updated.isSizeStuck = true
+                    animations[id] = updated
+                    continue
+                }
+                if isNewSize {
+                    isAlive = animation.window.set(Ax.sizeAttr, frame.size)
+                    updated.writtenSize = frame.size
+                    if updated.sizeAskedAt == nil { updated.sizeAskedAt = stepStart }
+                }
+                updated.current = frame
+                animations[id] = updated
+                if isAlive { isAlive = placeForShownSize(id) }
+                if !isAlive {
+                    animations[id] = nil
+                    AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
+                    if windowServerRect(id) != nil { checkLater(animation.window, id: id, animation.to, delays: [0.3, 1.0, 2.0]) }
+                }
                 continue
             }
-            if isResizing { animation.window.set(Ax.topLeftCornerAttr, frame.topLeftCorner) }
-            var updated = animation
+            // A window growing away from its steady edge can't do that: apps won't take a size that reaches past the
+            // edge of the screen from where the window is, so the position has to go first, and the steady edge is a
+            // step short until the size shows. Stepping on in between would show that edge short on one frame and
+            // right on the next, a flicker; so its next step waits for the size to show and starts at once when it
+            // does. The edge then comes away once and closes up smoothly instead of flickering.
+            if animation.leapfrogs, let askedAt = animation.sizeAskedAt {
+                if stepStart - askedAt <= Self.sizeStuckTime { continue }
+                // That size never showed. One such is let go and the slide steps on; after two in a row the app
+                // isn't taking sizes, and it carries on as an ordinary slide.
+                updated.sizeAskedAt = nil
+                updated.sizeMisses += 1
+                if updated.sizeMisses >= 2 { updated.isSizeStuck = true }
+            }
+            // Otherwise the position goes first: a growing window then has room for its size.
+            var topLeft = CGPoint(x: frame.topLeftX.rounded(), y: frame.topLeftY.rounded())
+            // But not further down (or right) than the size that's showing leaves room for, when the window is getting
+            // shorter (or narrower) on the way: a window sent from one half of a screen to its bottom row moves down,
+            // gets shorter and grows wider at once, and moved down while still its old height it pokes out of the
+            // bottom of its screen. Onto the main screen, if that's the one below: an Electron or Chromium window is
+            // then pulled under the menu bar there, cut to that screen's height, and refuses every size after.
+            let goesDownShrinking = animation.to.topLeftY > animation.from.topLeftY + 0.5 && animation.to.height < animation.from.height - 0.5
+            let goesRightShrinking = animation.to.topLeftX > animation.from.topLeftX + 0.5 && animation.to.width < animation.from.width - 0.5
+            if !animation.isLongTrip, goesDownShrinking || goesRightShrinking, let shown = windowServerRect(id)?.size {
+                if goesDownShrinking { topLeft.y = min(topLeft.y, (max(animation.from.maxY, animation.to.maxY) - shown.height).rounded()) }
+                if goesRightShrinking { topLeft.x = min(topLeft.x, (max(animation.from.maxX, animation.to.maxX) - shown.width).rounded()) }
+            }
+            // A failed write means the window is gone (closed, or its app quit).
+            var isAlive = true
+            if animation.writtenTopLeft.map({ abs($0.x - topLeft.x) >= 0.5 || abs($0.y - topLeft.y) >= 0.5 }) ?? true {
+                isAlive = animation.window.set(Ax.topLeftCornerAttr, Point(x: topLeft.x, y: topLeft.y))
+                updated.writtenTopLeft = topLeft
+                updated.didRewritePosition = false
+            }
+            // Resizing is what's slow for most apps (they redraw), so the size is only written when it changes.
+            if isAlive, animation.resizes,
+               animation.writtenSize.map({ abs($0.width - frame.width) >= 0.5 || abs($0.height - frame.height) >= 0.5 }) ?? true
+            {
+                let waitsForSize = animation.leapfrogs && !updated.isSizeStuck
+                let before = waitsForSize ? windowServerRect(id)?.size : nil
+                isAlive = animation.window.set(Ax.sizeAttr, frame.size)
+                updated.writtenSize = frame.size
+                if waitsForSize {
+                    // The next step waits for this size to show, unless the app says straight away that it has kept
+                    // the one it had (a step smaller than Terminal's text grid, a window at its largest): there's
+                    // nothing to wait for then, and waiting froze the slide for 50 ms and cost it the rest of its
+                    // leapfrogging. Apps answer with the new size at once, well before they show it.
+                    var isKept = false
+                    if let before, let now = animation.window.getIndividual(Ax.sizeAttr).valueOrNil {
+                        isKept = abs(now.width - before.width) < 1 && abs(now.height - before.height) < 1
+                    }
+                    if !isKept {
+                        updated.sizeAskedAt = CFAbsoluteTimeGetCurrent()
+                        updated.shownSize = before ?? windowServerRect(id)?.size
+                    }
+                }
+            }
+            guard isAlive else {
+                animations[id] = nil
+                AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
+                // Still there, so its app was only too busy to answer: it's put in its tile once it does.
+                if windowServerRect(id) != nil { checkLater(animation.window, id: id, animation.to, delays: [0.3, 1.0, 2.0]) }
+                continue
+            }
             updated.current = frame
             animations[id] = updated
         }
         // Too slow to look smooth (a busy or heavy app): finish now rather than stutter and hold up its AX thread. A
         // single slow step is let go: a window crossing to a screen with another scale redraws once on the way.
-        if CFAbsoluteTimeGetCurrent() - stepStart > Self.slowStepLimit {
+        if only != nil {
+            // not a whole step: nothing to judge the app's speed by
+        } else if CFAbsoluteTimeGetCurrent() - stepStart > Self.slowStepLimit {
             slowSteps += 1
             if slowSteps >= Self.slowStepsBeforeGivingUp { finishAll() }
         } else {
@@ -948,23 +1468,158 @@ final class FrameAnimator {
     /// and the resize they do instead arrives while AeroSpace is still ignoring the slide's notifications. Look again
     /// shortly after and re-apply the frame if the window is clearly somewhere else. Small differences are left alone:
     /// apps like Terminal snap their size to a text grid.
-    private func checkLater(_ window: AXUIElement, id: UInt32, _ target: Rect, delays: [CFTimeInterval] = [0.3, 1.0]) {
-        guard let delay = delays.first else { return }
+    private func checkLater(_ window: AXUIElement, id: UInt32, _ target: Rect, delays: [CFTimeInterval] = [0.3, 1.0, 2.0]) {
+        // One run of looks per window: a new one takes over from the last (several used to run side by side, each
+        // correcting the window), and for the same tile it carries on the count of what's been tried.
+        checkRuns += 1
+        let old = checkChains[id].flatMap { $0.target.isClose(to: target) ? $0 : nil }
+        checkChains[id] = (target, checkRuns, old?.corrections ?? 0, old?.lastSize)
+        look(window, id: id, target, delays: delays, run: checkRuns)
+    }
+
+    private func look(_ window: AXUIElement, id: UInt32, _ target: Rect, delays: [CFTimeInterval], run: Int) {
+        guard let delay = delays.first else {
+            if checkChains[id]?.run == run { checkChains[id] = nil }
+            return
+        }
         let timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + delay, 0, 0, 0) { [weak self] _ in
-            guard let self, self.animations[id] == nil, self.lastTargets[id]?.isClose(to: target) == true, !isLeftMouseButtonPressed,
-                  let actual = getAxRect(window: window), actual.isClearlyOff(from: target)
-            else { return }
+            guard let self, let chain = self.checkChains[id], chain.run == run else { return } // another run took over
+            var goesOn = false
+            defer {
+                if goesOn {
+                    self.look(window, id: id, target, delays: Array(delays.dropFirst()), run: run)
+                } else if self.checkChains[id]?.run == run {
+                    self.checkChains[id] = nil
+                }
+            }
+            guard self.animations[id] == nil, self.lastTargets[id]?.isClose(to: target) == true, !isLeftMouseButtonPressed else { return }
+            guard let actual = getAxRect(window: window) else {
+                // No answer, but the window is still there (a busy app): look again later.
+                goesOn = windowServerRect(id) != nil
+                return
+            }
+            guard actual.isClearlyOff(from: target) else {
+                // A window that's the right size but a few points out of place was put there by a frame its app
+                // applied late: no app has a reason to refuse a position. (A size that's a little out is left alone:
+                // that's an app snapping to a text grid.)
+                // Seen at its tile's size, it has nothing outstanding: the next time it's a little out it's asked again.
+                if actual.hasSize(of: target) { self.smallSizeFixes[id] = nil }
+                if actual.hasSize(of: target), !actual.isClose(to: target), !self.isOutOfTiles(window) {
+                    self.correct(window, id: id, from: actual, to: target)
+                } else if !actual.hasSize(of: target), self.smallSizeFixes[id]?.isClose(to: target) != true, !self.isOutOfTiles(window) {
+                    // A size that's a little out is usually an app's text grid, but it can be a frame that was
+                    // applied late or cut short on the way. Asked for once more, late on, and then left.
+                    // A window that's a little too big may be refusing the size that just fits, as a window poking
+                    // past a screen edge does: it's asked sooner, and for a clearly smaller size first. One that
+                    // reaches past the edge of its screen, always. Any other, until that's been seen to make no
+                    // difference to it: a window whose size snaps to the nearest step of a grid is a few points too
+                    // big in half its tiles, and would flinch 60 points smaller and back in each.
+                    let isTooWide = actual.width > target.width + 4, isTooTall = actual.height > target.height + 4
+                    let pokesOut = target.center.display.map { display in
+                        let screen = CGDisplayBounds(display)
+                        return actual.minX < screen.minX - 1 || actual.maxX > screen.maxX + 1 || actual.maxY > screen.maxY + 1
+                    } ?? false
+                    let shrinksFirst = (isTooWide || isTooTall) && (pokesOut || !self.windowsShrinkingFirstDidNothingFor.contains(id))
+                    if delays.count <= (shrinksFirst ? 4 : 2) {
+                        self.smallSizeFixes[id] = target
+                        logAnimated("look window=\(id) size a little out: \(actual) asked again for \(target)\(shrinksFirst ? ", smaller first" : "")")
+                        if shrinksFirst {
+                            AnimatingWindowRegistry.shared.markFinished(pid: self.pid, id: id)
+                            window.set(Ax.sizeAttr, CGSize(width: isTooWide ? max(100, target.width - 60) : actual.width,
+                                                           height: isTooTall ? max(100, target.height - 60) : actual.height))
+                        }
+                        self.jump(window, target, id: id)
+                        // (An app answers with the size it has taken straight after a write.)
+                        if shrinksFirst, let after = getAxRect(window: window),
+                           abs(after.width - actual.width) <= 1, abs(after.height - actual.height) <= 1
+                        {
+                            self.windowsShrinkingFirstDidNothingFor.insert(id)
+                        }
+                    }
+                }
+                // Fine for now, but some apps misplace the frame late: the later checks still run (a read is cheap).
+                goesOn = true
+                return
+            }
+            // Gone into full screen or minimised since: not ours to move any more.
+            if self.isOutOfTiles(window) { return self.forget(id) }
+            // Corrected twice and still bigger than its tile, and the same size as at the last look (not a window
+            // that's only late getting there): that's as small as its app lets it go. The layout is told, and gives
+            // it that much room on the pass this asks for.
+            let isSettled = chain.lastSize.map { abs($0.width - actual.width) <= 1 && abs($0.height - actual.height) <= 1 } ?? false
+            self.checkChains[id]?.lastSize = actual.size
+            if chain.corrections >= 2, isSettled {
+                let width = actual.width > target.width + 24 ? actual.width : 0, height = actual.height > target.height + 24 ? actual.height : 0
+                if width > 0 || height > 0, WindowLeastSizes.shared.note(pid: self.pid, id: id, width: width, height: height) {
+                    Task { @MainActor in scheduleCancellableCompleteRefreshSession(.ax("windowLeastSize")) }
+                    return
+                }
+                // Otherwise it's been asked twice and hasn't budged (a window at its largest, or one that can't
+                // shrink with no room left to give it): asking again changes nothing. It's still tried now and
+                // then (animate), in case its app was only busy.
+                logAnimated("look window=\(id) won't take its tile: at \(actual), tile \(target); left")
+                return
+            }
             // An app that had a size cut down (Terminal, after crossing screens) ignores being asked for the size it
             // thinks it already has; asking for a different one first gets it to listen. Terminal rounds sizes to its
-            // character grid, so the difference has to be a few characters.
-            window.set(Ax.sizeAttr, CGSize(width: max(100, target.width - 60), height: max(100, target.height - 60)))
-            self.jump(window, target)
-            self.checkLater(window, id: id, target, delays: Array(delays.dropFirst()))
+            // character grid, so the difference has to be a few characters. Only a window that's too small was cut
+            // down, and only in the direction it's short in (the other way it would dip for nothing): one that's
+            // too big has a minimum size, and shrinking it first would only make it flicker.
+            let isTooNarrow = actual.width < target.width - 24, isTooShort = actual.height < target.height - 24
+            if isTooNarrow || isTooShort {
+                window.set(Ax.sizeAttr, CGSize(width: isTooNarrow ? max(100, target.width - 60) : actual.width,
+                                               height: isTooShort ? max(100, target.height - 60) : actual.height))
+            }
+            logAnimated("look window=\(id) correction \(chain.corrections + 1): at \(actual), tile \(target), looks left \(delays.count - 1)")
+            self.correct(window, id: id, from: actual, to: target)
+            self.checkChains[id]?.corrections += 1
+            goesOn = true
         }
         CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .commonModes)
     }
 
-    private func jump(_ window: AXUIElement, _ target: Rect) {
+    /// Puts a window that's at `actual` into `target`, writing only what's wrong. An app that applies frames late
+    /// (some Chromium and Electron windows) can apply a size with the position the window had when the size was asked
+    /// for, undoing a move made in between; so a window that's already the right size is only moved, and a correction
+    /// that needed both settles on the next look at the latest.
+    private func correct(_ window: AXUIElement, id: UInt32, from actual: Rect, to target: Rect, shrinksFirst: Bool = true) {
+        if actual.hasSize(of: target) {
+            AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
+            window.set(Ax.topLeftCornerAttr, target.topLeftCorner)
+        } else {
+            // A window that pokes past the edge of its screen (it came from a bigger one and was cut down on the way)
+            // refuses the sizes that would just fit, but takes a clearly smaller one, and after that the right one.
+            // Only what's too big is asked smaller: a window that's too big because it's at its minimum size refuses
+            // that too, and doesn't flinch in the other direction.
+            let isTooWide = actual.width > target.width + 24, isTooTall = actual.height > target.height + 24
+            // One that has ended up on the main screen while its tile is on another (see step: pulled under the menu
+            // bar there and cut to that screen's height) refuses every size where it is, and every position that
+            // leaves it reaching back onto the main screen, which at its present height its tile's does. It's first
+            // put clear of the main screen, at the top of its tile's own, where it takes its size.
+            if let display = target.center.display, display != CGMainDisplayID() {
+                let main = CGDisplayBounds(CGMainDisplayID())
+                let parked = CGRect(x: target.topLeftX, y: CGDisplayBounds(display).minY, width: actual.width, height: actual.height)
+                let isOnMain = CGRect(x: actual.topLeftX, y: actual.topLeftY, width: actual.width, height: actual.height).intersects(main)
+                let isTileOnMain = CGRect(x: target.topLeftX, y: target.topLeftY, width: target.width, height: target.height).intersects(main)
+                if isOnMain, !isTileOnMain, !parked.intersects(main) {
+                    logAnimated("correct window=\(id): on the main screen at \(actual), put clear of it first")
+                    AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
+                    window.set(Ax.topLeftCornerAttr, Point(x: parked.minX, y: parked.minY))
+                }
+            }
+            if shrinksFirst, isTooWide || isTooTall {
+                AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id)
+                window.set(Ax.sizeAttr, CGSize(width: isTooWide ? max(100, target.width - 60) : actual.width,
+                                               height: isTooTall ? max(100, target.height - 60) : actual.height))
+            }
+            jump(window, target, id: id)
+        }
+    }
+
+    /// `id`: the moves and resizes this causes are AeroSpace's own doing, and mustn't be read as the user dragging the
+    /// window (when the mouse button happens to be down) or start another refresh.
+    private func jump(_ window: AXUIElement, _ target: Rect, id: UInt32? = nil) {
+        if let id { AnimatingWindowRegistry.shared.markFinished(pid: pid, id: id) }
         guard let app else { return }
         _ = try? disableAnimations(app: app, RunLoopJob(.nonCancellable)) {
             try setFrame(window, target.topLeftCorner, target.size, RunLoopJob(.nonCancellable))
@@ -975,8 +1630,110 @@ final class FrameAnimator {
 }
 
 private var isLeftMouseButtonPressed: Bool { CGEventSource.buttonState(.combinedSessionState, button: .left) }
+private var leftMouseDownCount: UInt32 { CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown) }
+
+/// Frame animation patch: calls `onTick` on a run loop's thread once for each frame a display draws, just after the
+/// frame. If the thread is still busy with the last one, the frame is skipped rather than queued.
+private final class DisplayTicker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var links: [CGDirectDisplayID: CVDisplayLink] = [:]
+    private var running: CGDirectDisplayID? = nil
+    private var isTickQueued = false
+    private let runLoop: CFRunLoop
+    private let onTick: () -> Void
+
+    init(runLoop: CFRunLoop, onTick: @escaping () -> Void) {
+        self.runLoop = runLoop
+        self.onTick = onTick
+    }
+
+    func start(on display: CGDirectDisplayID) {
+        if running == display { return }
+        stop()
+        var link = links[display]
+        if link == nil {
+            unsafe CVDisplayLinkCreateWithCGDisplay(display, &link)
+            guard let link else { return }
+            unsafe CVDisplayLinkSetOutputHandler(link) { [weak self] _, _, _, _, _ in
+                self?.tick()
+                return kCVReturnSuccess
+            }
+            links[display] = link
+        }
+        if let link, CVDisplayLinkStart(link) == kCVReturnSuccess { running = display }
+    }
+
+    func stop() {
+        if let running, let link = links[running] { CVDisplayLinkStop(link) }
+        running = nil
+    }
+
+    /// On the display link's own thread.
+    private func tick() {
+        let shouldQueue = lock.withLock {
+            if isTickQueued { return false }
+            isTickQueued = true
+            return true
+        }
+        guard shouldQueue else { return }
+        CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [self] in
+            lock.withLock { isTickQueued = false }
+            onTick()
+        }
+        CFRunLoopWakeUp(runLoop)
+    }
+
+    deinit { stop() }
+}
+
+private extension CGDirectDisplayID {
+    var refreshRate: Double { CGDisplayCopyDisplayMode(self)?.refreshRate ?? 0 }
+}
+
+private extension Point {
+    /// The display a point is on. Thread-safe, like the rest of the CGDisplay calls here.
+    var display: CGDirectDisplayID? {
+        var id: CGDirectDisplayID = 0
+        var count: UInt32 = 0
+        return unsafe CGGetDisplaysWithPoint(asCGPoint, 1, &id, &count) == .success && count > 0 ? id : nil
+    }
+}
 
 private extension Rect {
+    /// For a window on its way off the main display (the one with the menu bar) to `target` on another. The moment
+    /// more of a window is on another display than on the main one, macOS drops it back so its title bar is under the
+    /// menu bar, for one frame: the whole window flashes most of its own height lower, in every app. It doesn't do
+    /// that to a window that's no longer on the main display at all. So from that moment the window is put just clear
+    /// of the main display: it skips a couple of frames' worth of the way, at the fastest part of the trip, instead.
+    func clearOfMainDisplayOnceMostlyOff(towards target: Rect) -> Rect {
+        let main = CGDisplayBounds(CGMainDisplayID())
+        let cg = CGRect(x: topLeftX, y: topLeftY, width: width, height: height)
+        func area(_ rect: CGRect) -> CGFloat { rect.isNull ? 0 : rect.width * rect.height }
+        let onMain = area(cg.intersection(main))
+        guard onMain > 0 else { return self }
+        var displays = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(16, &displays, &count) == .success else { return self }
+        let mostElsewhere = displays.prefix(Int(count)).filter { $0 != CGMainDisplayID() }
+            .map { area(cg.intersection(CGDisplayBounds($0))) }.max() ?? 0
+        // "More" is less than half of the whole window still on the main display (what's past the edge of every display
+        // counts against it too). A little before that, so the frame that would set it off is never written.
+        guard mostElsewhere > 0, onMain < 0.56 * area(cg) else { return self }
+        var cleared = self
+        if target.maxY <= main.minY + 1 {
+            cleared.topLeftY = min(topLeftY, main.minY - height)
+        } else if target.minY >= main.maxY - 1 {
+            cleared.topLeftY = max(topLeftY, main.maxY)
+        } else if target.maxX <= main.minX + 1 {
+            cleared.topLeftX = min(topLeftX, main.minX - width)
+        } else if target.minX >= main.maxX - 1 {
+            cleared.topLeftX = max(topLeftX, main.maxX)
+        }
+        return cleared
+    }
+
+    func hasSize(of other: Rect) -> Bool { abs(width - other.width) <= 1 && abs(height - other.height) <= 1 }
+
     func isClose(to other: Rect) -> Bool {
         abs(topLeftX - other.topLeftX) < 1 && abs(topLeftY - other.topLeftY) < 1 &&
             abs(width - other.width) < 1 && abs(height - other.height) < 1
@@ -1018,7 +1775,17 @@ private extension Rect {
 // Frame animation patch: private window server calls for the ghost window check in refreshAndGetAliveWindowIds.
 @_silgen_name("CGSMainConnectionID") private func CGSMainConnectionID() -> Int32
 @_silgen_name("CGSGetActiveSpace") private func CGSGetActiveSpace(_ cid: Int32) -> Int
+@_silgen_name("CGSCopyManagedDisplaySpaces") private func CGSCopyManagedDisplaySpaces(_ cid: Int32) -> Unmanaged<CFArray>?
 @_silgen_name("CGSCopySpacesForWindows") private func CGSCopySpacesForWindows(_ cid: Int32, _ mask: Int32, _ wids: CFArray) -> Unmanaged<CFArray>?
+@_silgen_name("CGSGetWindowBounds") private func CGSGetWindowBounds(_ cid: Int32, _ wid: UInt32, _ rect: UnsafeMutablePointer<CGRect>) -> Int32
+
+/// Frame animation patch: where the window server has a window right now, without asking its app (about 15
+/// microseconds; a write to the app is milliseconds and makes it lay out again). nil if the window is gone.
+private func windowServerRect(_ id: UInt32) -> Rect? {
+    var bounds = CGRect.zero
+    guard CGSGetWindowBounds(CGSMainConnectionID(), id, &bounds) == 0, bounds.width > 0, bounds.height > 0 else { return nil }
+    return Rect(topLeftX: bounds.minX, topLeftY: bounds.minY, width: bounds.width, height: bounds.height)
+}
 
 extension Rect {
     /// Frame animation patch: the windows of a macOS tab group share a frame, apart from the height a tab bar adds.
@@ -1040,11 +1807,23 @@ extension Rect {
 }
 
 extension Rect {
-    /// Frame animation patch: where a new window starts growing into this tile from. The space for it opens up as
-    /// a neighbour shrinks away from a screen edge, so it starts as a thin strip along that edge and its free side
-    /// follows the neighbour's moving one, leaving no gap. Tiles in a column grow from the screen's top or bottom,
-    /// full-height tiles from its left or right; a window alone on the screen grows from the middle.
+    /// Frame animation patch: where a new window starts growing into this tile from: a thin strip at the tile's top or
+    /// left edge, the side its neighbour is shrinking away towards. It keeps its top left corner and only grows, which
+    /// is the one kind of change every app shows exactly as asked (see FrameAnimator.step). Tiles in a column grow
+    /// downwards, full-height tiles to the right; a window alone on the screen grows out from its top left corner.
     func growInStart(on screen: Rect) -> Rect {
+        let tolerance: CGFloat = 4
+        let isFullWidth = abs(minX - screen.minX) < tolerance && abs(maxX - screen.maxX) < tolerance
+        let isFullHeight = abs(minY - screen.minY) < tolerance && abs(maxY - screen.maxY) < tolerance
+        if !isFullHeight { return Rect(topLeftX: minX, topLeftY: minY, width: width, height: height * 0.1) }
+        if !isFullWidth { return Rect(topLeftX: minX, topLeftY: minY, width: width * 0.1, height: height) }
+        return Rect(topLeftX: minX, topLeftY: minY, width: width * 0.3, height: height * 0.3)
+    }
+
+    /// Frame animation patch: where the stand-in for a closed window shrinks to: a thin strip along the screen edge
+    /// its tile is on, away from the neighbour growing into the space (the stand-in is AeroSpace's own window, so it
+    /// can move and resize in one go). A window alone on the screen shrinks to its middle.
+    func closingStandInEnd(on screen: Rect) -> Rect {
         let tolerance: CGFloat = 4
         let touchesLeft = abs(minX - screen.minX) < tolerance
         let touchesRight = abs(maxX - screen.maxX) < tolerance

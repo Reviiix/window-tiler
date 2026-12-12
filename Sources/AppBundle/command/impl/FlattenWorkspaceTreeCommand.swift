@@ -12,6 +12,7 @@ struct FlattenWorkspaceTreeCommand: Command {
         for window in windows {
             window.bind(to: workspace.rootTilingContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
         }
+        autolayoutForgetShape(of: workspace) // frame animation patch: the 1-4 window shape is built again
         return .succ
     }
 }

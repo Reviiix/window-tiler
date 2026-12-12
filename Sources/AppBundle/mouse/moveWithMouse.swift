@@ -62,14 +62,18 @@ private func moveTilingWindow(_ window: Window) {
         window.lastAppliedLayoutPhysicalRect = nil
         let mouseLocation = mouseLocation
         let targetWorkspace = mouseLocation.monitorApproximation.visibleWorkspace
+        // Frame animation patch: not the window it has just changed places with, until the pointer has left the tile
+        // that window had. A window that needs more room than its share takes it along to its new slot, so its old
+        // and new tiles overlap, and with the pointer in the overlap the two changed places on every mouse event.
+        if let swap = lastSwapWithMouse, !swap.tileBefore.contains(mouseLocation) { lastSwapWithMouse = nil }
         let swapTarget = mouseLocation
             .findWindowRecursively(in: targetWorkspace.rootTilingContainer, virtual: false, fullscreenCoversAll: false)?
-            .takeIf { $0 != window }
+            .takeIf { $0 != window && $0.windowId != lastSwapWithMouse?.target }
         if targetWorkspace != window.nodeWorkspace { // Move window to a different monitor
             // Frame animation patch: with the autolayout program, wait for the mouse to be released
             // (dropTilingWindowOnOtherMonitorIfNeeded), so the other monitor doesn't re-tile into an extra column while
             // the window is dragged over it and then re-tile again when the program rebuilds its layout.
-            if isAutolayoutInstalled { windowDraggedToOtherMonitorId = window.windowId; return }
+            if isAutolayoutOn { windowDraggedToOtherMonitorId = window.windowId; return }
             let parent: TilingContainer
             let index: Int
             if let swapTarget,
@@ -87,6 +91,7 @@ private func moveTilingWindow(_ window: Window) {
             window.bind(to: parent, adaptiveWeight: WEIGHT_AUTO, index: index)
         } else if let swapTarget {
             windowDraggedToOtherMonitorId = nil // frame animation patch
+            lastSwapWithMouse = swapTarget.lastAppliedLayoutPhysicalRect.map { (swapTarget.windowId, $0) }
             swapWindows(mruDominant: window, swapTarget)
         }
     }
@@ -143,6 +148,12 @@ extension Point {
 
 @MainActor private var windowDraggedToOtherMonitorId: OpaqueWindowId? = nil
 @MainActor private var windowMovedWithMouseId: OpaqueWindowId? = nil
+/// Frame animation patch: the window the dragged one last changed places with, and the tile it had before that.
+@MainActor private var lastSwapWithMouse: (target: OpaqueWindowId, tileBefore: Rect)? = nil
+/// A tiled window is being moved (not resized) with the mouse right now.
+@MainActor var isTilingWindowBeingMovedWithMouse: Bool {
+    windowMovedWithMouseId != nil && windowMovedWithMouseId == currentlyManipulatedWithMouseWindowId
+}
 
 /// Called on mouse up, before currentlyManipulatedWithMouseWindowId is cleared. Returns whether a window was moved.
 /// Moves the dragged window to the monitor under the mouse. The window counts as dragged if AeroSpace saw it being moved
@@ -154,8 +165,9 @@ func dropTilingWindowOnOtherMonitorIfNeeded() -> Bool {
     defer {
         windowDraggedToOtherMonitorId = nil
         windowMovedWithMouseId = nil
+        lastSwapWithMouse = nil
     }
-    guard isAutolayoutInstalled,
+    guard isAutolayoutOn,
           let window = currentlyManipulatedWithMouseWindowId.flatMap({ Window.get(byId: $0) }) ?? globalFocus.windowOrNil,
           case .tilingContainer = window.windowParentCases,
           let sourceWorkspace = window.nodeWorkspace

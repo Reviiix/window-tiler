@@ -38,12 +38,19 @@ extension TreeNode {
                     window.layoutFloatingWindow(context, windowRect)
                 }
             case .window(let window):
+                // Frame animation patch: in macOS full screen it keeps its tile, and nothing is written to it.
+                if window.isNativeFullscreenInTile {
+                    lastAppliedLayoutVirtualRect = virtual
+                    lastAppliedLayoutPhysicalRect = physicalRect
+                    return
+                }
                 if window.windowId != currentlyManipulatedWithMouseWindowId {
                     lastAppliedLayoutVirtualRect = virtual
                     if window.isFullscreen && window == context.workspace.rootTilingContainer.mostRecentWindowRecursive {
                         lastAppliedLayoutPhysicalRect = nil
                         window.layoutFullscreen(context)
                     } else {
+                        showBackingPlateIfGrowingFromAnchor(under: window, from: lastAppliedLayoutPhysicalRect, to: physicalRect) // frame animation patch
                         lastAppliedLayoutPhysicalRect = physicalRect
                         window.isFullscreen = false
                         // Frame animation patch: a new window's first layout frame grows it into its tile.
@@ -51,6 +58,9 @@ extension TreeNode {
                             let screen = context.workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
                             window.macApp.setAxFrame(window.windowId, point, CGSize(width: width, height: height),
                                                      growFrom: physicalRect.growInStart(on: screen))
+                        } else if isTilingWindowBeingMovedWithMouse, let window = window as? MacWindow {
+                            // Frame animation patch: the window that swaps places with the one being dragged slides.
+                            window.macApp.setAxFrame(window.windowId, point, CGSize(width: width, height: height), slidesDuringDrag: true)
                         } else {
                             window.setAxFrame(point, CGSize(width: width, height: height))
                         }
@@ -131,9 +141,18 @@ extension TilingContainer {
             .div(inhabitedChildren.count) else { return }
 
         let lastIndex = inhabitedChildren.indices.last
+        if isAnimatedLogOn, abs(delta) > 1 {
+            logAnimated("tiles \(orientation) of \(nodeWorkspace?.name ?? "?"): weights \(inhabitedChildren.map { $0.getWeight(orientation) }) each \(delta > 0 ? "+" : "")\(delta) " +
+                "(windows \(inhabitedChildren.map { ($0 as? Window).map { "\($0.windowId)" } ?? "column" }))")
+        }
+        for child in inhabitedChildren { child.setWeight(orientation, child.getWeight(orientation) + delta) }
+        let rawGap = context.resolvedGaps.inner.get(orientation).toDouble()
+        // Frame animation patch: the room each child gets. Its weight, unless a window can't be that small.
+        let sizes = fittedSizes(inhabitedChildren, rawGap: rawGap)
+        let pass = (getUserData(key: tilesPassKey) ?? 0) + 1
+        putUserData(key: tilesPassKey, data: pass)
         for (i, child) in inhabitedChildren.enumerated() {
-            child.setWeight(orientation, child.getWeight(orientation) + delta)
-            let rawGap = context.resolvedGaps.inner.get(orientation).toDouble()
+            child.putUserData(key: fittedShareKey, data: (orientation, sizes[i], pass))
             // Gaps. Consider 4 cases:
             // 1. Multiple children. Layout first child
             // 2. Multiple children. Layout last child
@@ -142,8 +161,8 @@ extension TilingContainer {
             let gap = rawGap - (i == 0 ? rawGap / 2 : 0) - (i == lastIndex ? rawGap / 2 : 0)
             try await child.layoutRecursive(
                 i == 0 ? point : point.addingOffset(orientation, rawGap / 2),
-                width: orientation == .h ? child.hWeight - gap : width,
-                height: orientation == .v ? child.vWeight - gap : height,
+                width: orientation == .h ? sizes[i] - gap : width,
+                height: orientation == .v ? sizes[i] - gap : height,
                 virtual: Rect(
                     topLeftX: virtualPoint.x,
                     topLeftY: virtualPoint.y,
@@ -153,8 +172,32 @@ extension TilingContainer {
                 context,
             )
             virtualPoint = orientation == .h ? virtualPoint.addingXOffset(child.hWeight) : virtualPoint.addingYOffset(child.vWeight)
-            point = orientation == .h ? point.addingXOffset(child.hWeight) : point.addingYOffset(child.vWeight)
+            point = orientation == .h ? point.addingXOffset(sizes[i]) : point.addingYOffset(sizes[i])
         }
+    }
+
+    /// Frame animation patch: the children's shares of this container along its orientation, with a window that has
+    /// shown it can't be as small as its share (WindowLeastSizes) given what it needs, taken from the others in
+    /// proportion to what they can spare. The weights themselves are left alone, so the shape is as it was once that
+    /// window has gone (until a divider is moved by hand: that starts from the shares as shown, see `fittedShareKey`).
+    @MainActor
+    private func fittedSizes(_ children: [TreeNode], rawGap: CGFloat) -> [CGFloat] {
+        var sizes = children.map { $0.getWeight(orientation) }
+        guard isAutolayoutOn, children.count > 1 else { return sizes }
+        let least: [CGFloat] = children.enumerated().map { i, child in
+            let own = child.leastSize(orientation, rawGap: rawGap)
+            return own > 0 ? own + rawGap - (i == 0 ? rawGap / 2 : 0) - (i == children.count - 1 ? rawGap / 2 : 0) : 0
+        }
+        let deficit = zip(sizes, least).reduce(CGFloat(0)) { $0 + max(0, $1.1 - $1.0) }
+        guard deficit > 0.5 else { return sizes }
+        let spare = zip(sizes, least).map { size, least in least > size ? 0 : max(0, size - max(least, leastSizeOfAnyWindow)) }
+        let totalSpare = spare.reduce(0, +)
+        guard totalSpare > 0 else { return sizes } // nothing to take it from: they overlap, as before
+        let taken = min(deficit, totalSpare)
+        for i in sizes.indices {
+            if least[i] > sizes[i] { sizes[i] += (least[i] - sizes[i]) * taken / deficit } else { sizes[i] -= spare[i] * taken / totalSpare }
+        }
+        return sizes
     }
 
     @MainActor
@@ -190,6 +233,39 @@ extension TilingContainer {
                         context,
                     )
             }
+        }
+    }
+}
+
+/// Frame animation patch: the share a node was last laid out with along its parent's orientation. It's what a divider
+/// dragged with the mouse starts from: starting from the weight, a drag next to a window that had been given more
+/// than its weight did nothing until it had made up the difference, and sprang back by as much on release.
+/// `pass`: which of its parent's layouts that was (`tilesPassKey` counts them), so it can be told whether the parent
+/// has been laid out since without this node (a tab that had gone to the back: MacApp.takeTile).
+let fittedShareKey = TreeNodeLocal<(orientation: Orientation, size: CGFloat, pass: Int)>()
+let tilesPassKey = TreeNodeLocal<Int>()
+
+/// Frame animation patch: what a window with no known limit is left with, at least, when a neighbour needs room.
+private let leastSizeOfAnyWindow: CGFloat = 160
+
+extension TreeNode {
+    /// Frame animation patch: the least room this node's windows have shown they need along `orientation`, without
+    /// the gaps around it. 0 if none of them has shown a limit.
+    @MainActor
+    fileprivate func leastSize(_ orientation: Orientation, rawGap: CGFloat) -> CGFloat {
+        switch nodeCases {
+            case .window(let window):
+                guard let window = window as? MacWindow, let nativeId = window.macApp.nativeWindowId(of: window.windowId) else { return 0 }
+                let least = WindowLeastSizes.shared.get(pid: window.macApp.pid, id: nativeId)
+                return orientation == .h ? least.width : least.height
+            case .tilingContainer(let container):
+                guard container.layout == .tiles else { return 0 }
+                let leasts = container.inhabitedChildren.map { $0.leastSize(orientation, rawGap: rawGap) }
+                guard leasts.contains(where: { $0 > 0 }) else { return 0 }
+                if container.orientation != orientation { return leasts.max() ?? 0 }
+                return leasts.reduce(0) { $0 + ($1 > 0 ? $1 : leastSizeOfAnyWindow) } + rawGap * CGFloat(leasts.count - 1)
+            default:
+                return 0
         }
     }
 }

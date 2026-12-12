@@ -23,6 +23,11 @@ struct LayoutCommand: Command {
                     case .floatingWindowsContainer(let it):
                         node = .floatingWindowsContainer(it)
                     case .tilingContainer:
+                        // Frame animation patch: such a window keeps its tile, and as when it had a container of its
+                        // own, its layout isn't changed (floating it wrote a size to it and gave its tile away).
+                        if window.isNativeFullscreenInTile {
+                            return .fail(io.err("Can't change layout for a window in macOS full screen"))
+                        }
                         guard let (parent, _) = window.nearestAliveTilingParent() else { return .fail(io.err(bugPrompt())) }
                         node = .tilingContainer(parent)
                     case .macosFullscreenWindowsContainer,
