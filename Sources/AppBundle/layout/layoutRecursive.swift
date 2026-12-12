@@ -146,6 +146,7 @@ extension TilingContainer {
         // Frame animation patch: the room each child gets. Its weight, unless a window can't be that small.
         let sizes = fittedSizes(inhabitedChildren, rawGap: rawGap)
         for (i, child) in inhabitedChildren.enumerated() {
+            child.putUserData(key: fittedShareKey, data: (orientation, sizes[i]))
             // Gaps. Consider 4 cases:
             // 1. Multiple children. Layout first child
             // 2. Multiple children. Layout last child
@@ -172,7 +173,7 @@ extension TilingContainer {
     /// Frame animation patch: the children's shares of this container along its orientation, with a window that has
     /// shown it can't be as small as its share (WindowLeastSizes) given what it needs, taken from the others in
     /// proportion to what they can spare. The weights themselves are left alone, so the shape is as it was once that
-    /// window has gone.
+    /// window has gone (until a divider is moved by hand: that starts from the shares as shown, see `fittedShareKey`).
     @MainActor
     private func fittedSizes(_ children: [TreeNode], rawGap: CGFloat) -> [CGFloat] {
         var sizes = children.map { $0.getWeight(orientation) }
@@ -229,6 +230,11 @@ extension TilingContainer {
         }
     }
 }
+
+/// Frame animation patch: the share a node was last laid out with along its parent's orientation. It's what a divider
+/// dragged with the mouse starts from: starting from the weight, a drag next to a window that had been given more
+/// than its weight did nothing until it had made up the difference, and sprang back by as much on release.
+let fittedShareKey = TreeNodeLocal<(orientation: Orientation, size: CGFloat)>()
 
 /// Frame animation patch: what a window with no known limit is left with, at least, when a neighbour needs room.
 private let leastSizeOfAnyWindow: CGFloat = 160
