@@ -149,8 +149,10 @@ extension TilingContainer {
         let rawGap = context.resolvedGaps.inner.get(orientation).toDouble()
         // Frame animation patch: the room each child gets. Its weight, unless a window can't be that small.
         let sizes = fittedSizes(inhabitedChildren, rawGap: rawGap)
+        let pass = (getUserData(key: tilesPassKey) ?? 0) + 1
+        putUserData(key: tilesPassKey, data: pass)
         for (i, child) in inhabitedChildren.enumerated() {
-            child.putUserData(key: fittedShareKey, data: (orientation, sizes[i]))
+            child.putUserData(key: fittedShareKey, data: (orientation, sizes[i], pass))
             // Gaps. Consider 4 cases:
             // 1. Multiple children. Layout first child
             // 2. Multiple children. Layout last child
@@ -238,7 +240,10 @@ extension TilingContainer {
 /// Frame animation patch: the share a node was last laid out with along its parent's orientation. It's what a divider
 /// dragged with the mouse starts from: starting from the weight, a drag next to a window that had been given more
 /// than its weight did nothing until it had made up the difference, and sprang back by as much on release.
-let fittedShareKey = TreeNodeLocal<(orientation: Orientation, size: CGFloat)>()
+/// `pass`: which of its parent's layouts that was (`tilesPassKey` counts them), so it can be told whether the parent
+/// has been laid out since without this node (a tab that had gone to the back: MacApp.takeTile).
+let fittedShareKey = TreeNodeLocal<(orientation: Orientation, size: CGFloat, pass: Int)>()
+let tilesPassKey = TreeNodeLocal<Int>()
 
 /// Frame animation patch: what a window with no known limit is left with, at least, when a neighbour needs room.
 private let leastSizeOfAnyWindow: CGFloat = 160

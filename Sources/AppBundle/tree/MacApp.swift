@@ -614,18 +614,22 @@ final class MacApp: AbstractApp {
         logAnimated("take tile: window=\(window.windowId) takes the tile of \(replaced.windowId)")
         windowsToGrowIn.remove(window.windowId) // a tab coming to the front is already the size of its group
         windowsWithTileHandedOn.insert(replaced.windowId) // if it closed, no closing stand-in
+        // (Not if it's already beside the old tab: the refresh that found it can run twice over, and by the second
+        // time the neighbours have been laid out with it in place.)
+        let comesFromElsewhere = window.parent !== replaced.parent
         _ = window.unbindFromParent()
         let slot = replaced.unbindFromParent()
         // If the old tab went to the back a refresh before this one was known for its successor, the layout has
         // already shared its room out among its neighbours (each got an equal part). That's taken back, or the
         // column stays lopsided for good: 262 and 793 points instead of two halves.
-        if let parent = slot.parent as? TilingContainer, parent.layout == .tiles,
-           let room = parent.lastAppliedLayoutVirtualRect?.getDimension(parent.orientation)
+        if comesFromElsewhere, let parent = slot.parent as? TilingContainer, parent.layout == .tiles,
+           let lastPassWithIt = replaced.getUserData(key: fittedShareKey)?.pass, let lastPass = parent.getUserData(key: tilesPassKey),
+           lastPassWithIt < lastPass
         {
             let neighbours = parent.inhabitedChildren
-            let taken = CGFloat(neighbours.sumOfDouble { $0.getWeight(parent.orientation) })
-            if !neighbours.isEmpty, abs(taken - room) < 1, slot.adaptiveWeight > 0, slot.adaptiveWeight < room {
-                logAnimated("tab hand-over window=\(window.windowId) for=\(replaced.windowId): neighbours give back \(slot.adaptiveWeight)")
+            if !neighbours.isEmpty, slot.adaptiveWeight > 0 {
+                logAnimated("tab hand-over window=\(window.windowId) for=\(replaced.windowId): neighbours give back \(slot.adaptiveWeight); " +
+                    "their weights \(neighbours.map { $0.getWeight(parent.orientation) }), laid out with it at pass \(lastPassWithIt), last pass \(lastPass)")
                 for neighbour in neighbours {
                     neighbour.setWeight(parent.orientation, neighbour.getWeight(parent.orientation) - slot.adaptiveWeight / CGFloat(neighbours.count))
                 }
