@@ -108,6 +108,7 @@ func autolayoutWindowReturned(_ window: Window, to workspace: Workspace) {
 /// how the layout is reset by hand).
 @MainActor
 func autolayoutForgetShape(of workspace: Workspace) {
+    WindowLeastSizes.shared.forgetAll() // and what the windows were taken to need: found out again if it's still so
     tiledWindowsByWorkspace[workspace.name] = nil
 }
 

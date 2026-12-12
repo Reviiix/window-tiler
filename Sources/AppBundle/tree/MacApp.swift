@@ -775,6 +775,34 @@ var frameAnimationDuration: CFTimeInterval {
 
 /// Windows that are sliding (or just finished), so movedObs/resizedObs can ignore the notifications the slide causes.
 /// Written on app AX threads, read there too; guarded by a lock.
+/// Frame animation patch: the smallest size each window has shown it will go to, learned when a window stays bigger
+/// than its tile however often it's corrected (FrameAnimator.checkLater). The layout gives such a window the room it
+/// needs and its neighbours the rest (TilingContainer.fittedSizes), instead of leaving it lying over them or poking
+/// off the screen: a Unity editor won't go narrower than 875 points, and half the laptop's screen is 736.
+/// Read on the main thread, written on the apps' accessibility threads.
+final class WindowLeastSizes: @unchecked Sendable {
+    static let shared = WindowLeastSizes()
+    private let lock = NSLock()
+    private var sizes: [UInt64: CGSize] = [:]
+
+    private static func key(_ pid: pid_t, _ id: UInt32) -> UInt64 { UInt64(UInt32(bitPattern: pid)) << 32 | UInt64(id) }
+
+    /// A zero width or height: no limit known that way.
+    func get(pid: pid_t, id: UInt32) -> CGSize { lock.withLock { sizes[Self.key(pid, id)] ?? .zero } }
+
+    /// True if that's news.
+    func note(pid: pid_t, id: UInt32, width: CGFloat, height: CGFloat) -> Bool {
+        lock.withLock {
+            let old = sizes[Self.key(pid, id)] ?? .zero
+            let new = CGSize(width: width > 0 ? width : old.width, height: height > 0 ? height : old.height)
+            sizes[Self.key(pid, id)] = new
+            return abs(new.width - old.width) > 1 || abs(new.height - old.height) > 1
+        }
+    }
+
+    func forgetAll() { lock.withLock { sizes = [:] } }
+}
+
 final class AnimatingWindowRegistry: @unchecked Sendable {
     static let shared = AnimatingWindowRegistry()
     private let lock = NSLock()
@@ -1256,13 +1284,13 @@ final class FrameAnimator {
     /// and the resize they do instead arrives while AeroSpace is still ignoring the slide's notifications. Look again
     /// shortly after and re-apply the frame if the window is clearly somewhere else. Small differences are left alone:
     /// apps like Terminal snap their size to a text grid.
-    private func checkLater(_ window: AXUIElement, id: UInt32, _ target: Rect, delays: [CFTimeInterval] = [0.3, 1.0]) {
+    private func checkLater(_ window: AXUIElement, id: UInt32, _ target: Rect, delays: [CFTimeInterval] = [0.3, 1.0, 2.0], corrections: Int = 0) {
         guard let delay = delays.first else { return }
         let timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + delay, 0, 0, 0) { [weak self] _ in
             guard let self, self.animations[id] == nil, self.lastTargets[id]?.isClose(to: target) == true, !isLeftMouseButtonPressed else { return }
             guard let actual = getAxRect(window: window) else {
                 // No answer, but the window is still there (a busy app): look again later.
-                if windowServerRect(id) != nil { self.checkLater(window, id: id, target, delays: Array(delays.dropFirst())) }
+                if windowServerRect(id) != nil { self.checkLater(window, id: id, target, delays: Array(delays.dropFirst()), corrections: corrections) }
                 return
             }
             guard actual.isClearlyOff(from: target) else {
@@ -1280,11 +1308,20 @@ final class FrameAnimator {
                     self.jump(window, target, id: id)
                 }
                 // Fine for now, but some apps misplace the frame late: the later checks still run (a read is cheap).
-                self.checkLater(window, id: id, target, delays: Array(delays.dropFirst()))
+                self.checkLater(window, id: id, target, delays: Array(delays.dropFirst()), corrections: corrections)
                 return
             }
             // Gone into full screen or minimised since: not ours to move any more.
             if self.isOutOfTiles(window) { return self.forget(id) }
+            // Corrected twice and still bigger than its tile: that's as small as its app lets it go. The layout is
+            // told, and gives it that much room on the pass this asks for.
+            if corrections >= 2 {
+                let width = actual.width > target.width + 24 ? actual.width : 0, height = actual.height > target.height + 24 ? actual.height : 0
+                if width > 0 || height > 0, WindowLeastSizes.shared.note(pid: self.pid, id: id, width: width, height: height) {
+                    Task { @MainActor in scheduleCancellableCompleteRefreshSession(.ax("windowLeastSize")) }
+                    return
+                }
+            }
             // An app that had a size cut down (Terminal, after crossing screens) ignores being asked for the size it
             // thinks it already has; asking for a different one first gets it to listen. Terminal rounds sizes to its
             // character grid, so the difference has to be a few characters. Only a window that's too small was cut
@@ -1293,7 +1330,7 @@ final class FrameAnimator {
                 window.set(Ax.sizeAttr, CGSize(width: max(100, target.width - 60), height: max(100, target.height - 60)))
             }
             self.correct(window, id: id, from: actual, to: target)
-            self.checkLater(window, id: id, target, delays: Array(delays.dropFirst()))
+            self.checkLater(window, id: id, target, delays: Array(delays.dropFirst()), corrections: corrections + 1)
         }
         CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .commonModes)
     }
