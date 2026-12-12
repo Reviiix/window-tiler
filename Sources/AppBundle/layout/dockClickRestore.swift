@@ -9,13 +9,16 @@ import Common
 // last.
 
 @MainActor
-func restoreMinimizedWindowAfterDockClick(at click: Point) {
+func restoreMinimizedWindowAfterDockClick(at click: Point, heldFor: TimeInterval, modifiers: NSEvent.ModifierFlags) {
     guard isAutolayoutOn, macosMinimizedWindowsContainer.children.contains(where: { $0 is MacWindow }) else { return }
     // A click, not the end of a drag; and outside the part of the screen windows use (the Dock or the menu bar: the
     // look at what was clicked tells them apart).
     guard let down = lastLeftMouseDownLocation, abs(down.x - click.x) + abs(down.y - click.y) < 10,
           !click.monitorApproximation.visibleRect.contains(click)
     else { return }
+    // A plain, short click. A press that's held, or made with ctrl, opens the icon's menu, where a minimised window
+    // is picked by name; with cmd or alt the click asks the Dock for something else altogether.
+    guard heldFor < 0.3, modifiers.intersection([.control, .command, .option]).isEmpty else { return }
     let point = CGPoint(x: click.x, y: click.y)
     Task.startUnstructured { @MainActor in
         guard let app = await Task.detached(operation: { dockApplicationUrl(at: point) }).value else { return }

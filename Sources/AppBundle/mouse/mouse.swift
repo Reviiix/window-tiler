@@ -6,6 +6,8 @@ import Common
 @MainActor var lastLeftMouseUp: (time: CFAbsoluteTime, location: Point)? = nil
 /// Frame animation patch: where the left mouse button last went down.
 @MainActor var lastLeftMouseDownLocation: Point? = nil
+/// Frame animation patch: when it went down, on the clock mouse events carry (seconds since the Mac started).
+@MainActor var lastLeftMouseDownTimestamp: TimeInterval = 0
 /// Frame animation patch: the mouse is dragging something, or let go of it within the last second. A window that turns
 /// up now was probably pulled out of another one (a tab torn off) and is already where the user put it.
 @MainActor var isMouseDragJustOver: Bool {

@@ -53,17 +53,22 @@ enum GlobalObserver {
         nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main, using: onNotif)
         nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main, using: onNotif)
 
-        NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { _ in // frame animation patch
-            Task.startUnstructured { @MainActor in lastLeftMouseDownLocation = mouseLocation }
+        NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { event in // frame animation patch
+            let timestamp = event.timestamp
+            Task.startUnstructured { @MainActor in
+                lastLeftMouseDownLocation = mouseLocation
+                lastLeftMouseDownTimestamp = timestamp
+            }
         }
-        NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { _ in
+        NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { event in
+            let timestamp = event.timestamp, modifiers = event.modifierFlags // frame animation patch
             guard let token: RunSessionGuard = .isServerEnabled else { return }
             // todo reduce number of refreshSession in the callback
             //  resetManipulatedWithMouseIfPossible might call its own refreshSession
             //  The end of the callback calls refreshSession
             Task.startUnstructured { @MainActor in
                 lastLeftMouseUp = (CFAbsoluteTimeGetCurrent(), mouseLocation) // frame animation patch
-                restoreMinimizedWindowAfterDockClick(at: mouseLocation) // frame animation patch
+                restoreMinimizedWindowAfterDockClick(at: mouseLocation, heldFor: timestamp - lastLeftMouseDownTimestamp, modifiers: modifiers) // frame animation patch
                 try await resetManipulatedWithMouseIfPossible()
                 let mouseLocation = mouseLocation
                 let clickedMonitor = mouseLocation.monitorApproximation
