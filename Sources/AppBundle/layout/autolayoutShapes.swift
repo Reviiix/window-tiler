@@ -225,6 +225,7 @@ private func slotOrder(_ root: TilingContainer, ignoring ignored: Set<OpaqueWind
 /// `join-with` would, without moving focus.
 @MainActor
 private func arrange(_ root: TilingContainer, _ windows: [Window]) {
+    logAnimated("arrange \(root.nodeWorkspace?.name ?? "?"): \(windows.map(\.windowId))")
     // Binding marks a window as the most recently used, so the order they were really used in is put back afterwards
     // (it decides where focus goes when a window closes).
     let mostRecentFirst = root.windowsMostRecentFirst

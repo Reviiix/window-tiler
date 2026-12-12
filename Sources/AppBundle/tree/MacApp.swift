@@ -556,6 +556,11 @@ final class MacApp: AbstractApp {
             now - $0.value < 1.5 && MacWindow.allWindowsMap[$0.key]?.lifeStatus == .alive
         }
 
+        if isAnimatedLogOn, !arrived.isEmpty || !wentToBack.isEmpty {
+            logAnimated("statuses pid=\(pid): arrived \(arrived.map(\.windowId)) went to back \(wentToBack.map(\.windowId)) " +
+                "recently arrived \(recentlyArrivedWindows.keys.map { $0 }) shown before \(shownBefore.sorted { "\($0)" < "\($1)" }) " +
+                "statuses \(statuses.map { "\($0.key):\($0.value)" }.sorted())")
+        }
         if !arrived.isEmpty {
             var tiledFrames: [(window: MacWindow, frames: [Rect])] = []
             for window in tiled {
@@ -595,6 +600,7 @@ final class MacApp: AbstractApp {
 
     @MainActor private func takeTile(of replaced: MacWindow, for window: MacWindow, _ now: CFAbsoluteTime) {
         guard replaced.parent is TilingContainer, window.parent != nil else { return }
+        logAnimated("take tile: window=\(window.windowId) takes the tile of \(replaced.windowId)")
         windowsToGrowIn.remove(window.windowId) // a tab coming to the front is already the size of its group
         windowsWithTileHandedOn.insert(replaced.windowId) // if it closed, no closing stand-in
         _ = window.unbindFromParent()
@@ -819,6 +825,7 @@ final class WindowLeastSizes: @unchecked Sendable {
             let old = sizes[Self.key(pid, id)] ?? .zero
             let new = CGSize(width: width > 0 ? width : old.width, height: height > 0 ? height : old.height)
             sizes[Self.key(pid, id)] = new
+            logAnimated("least-size note window=\(id) pid=\(pid) \(old) -> \(new)")
             return abs(new.width - old.width) > 1 || abs(new.height - old.height) > 1
         }
     }
@@ -832,6 +839,7 @@ final class WindowLeastSizes: @unchecked Sendable {
                   shown.width >= size.width - 1, shown.height >= size.height - 1
             else { return }
             sizes[Self.key(pid, new)] = size
+            logAnimated("least-size inherit window=\(new) from=\(old) \(size)")
         }
     }
 }
@@ -975,6 +983,7 @@ final class FrameAnimator {
                 let mayRetry = shown.isClearlyOff(from: target) && now - last.time > min(30, pow(2, Double(last.tries - 1)))
                 if !mayRetry { return }
                 refusals[id] = (shown, now, last.tries + 1)
+                logAnimated("retry window=\(id) try \(last.tries + 1): at \(shown), tile \(target)")
             } else {
                 refusals[id] = (shown, now, 1)
                 // Something else moved it (dropped back on its own tile after a drag): it slides home.
@@ -1435,6 +1444,7 @@ final class FrameAnimator {
                     // A size that's a little out is usually an app's text grid, but it can be a frame that was
                     // applied late or cut short on the way. Asked for once more, late on, and then left.
                     self.smallSizeFixes[id] = target
+                    logAnimated("look window=\(id) size a little out: \(actual) asked again for \(target)")
                     self.jump(window, target, id: id)
                 }
                 // Fine for now, but some apps misplace the frame late: the later checks still run (a read is cheap).
@@ -1465,6 +1475,7 @@ final class FrameAnimator {
                 window.set(Ax.sizeAttr, CGSize(width: isTooNarrow ? max(100, target.width - 60) : actual.width,
                                                height: isTooShort ? max(100, target.height - 60) : actual.height))
             }
+            logAnimated("look window=\(id) correction \(chain.corrections + 1): at \(actual), tile \(target), looks left \(delays.count - 1)")
             self.correct(window, id: id, from: actual, to: target)
             self.checkChains[id]?.corrections += 1
             goesOn = true

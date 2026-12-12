@@ -92,6 +92,7 @@ private func resizeWithMouse(_ window: Window) async throws { // todo cover with
                 for (edge, (diff, parent, startIndex, untilIndex)) in table.enumerated() where isGrabbed[edge] {
                     if let parent, let startIndex, let untilIndex, untilIndex - startIndex > 0 && abs(diff) > 5 { // 5 pixels should be enough to fight with accumulated floating precision error
                         let orientation = parent.orientation
+                        logAnimated("divider window=\(window.windowId) edge=\(edge) moved \(diff) (window at \(rect), tile \(lastAppliedLayoutRect), press at \(String(describing: grabbed)))")
 
                         window.parentsWithSelf.lazy
                             .prefix(while: { $0 != parent })
