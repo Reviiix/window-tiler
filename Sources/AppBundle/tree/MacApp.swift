@@ -1391,7 +1391,18 @@ final class FrameAnimator {
                 if updated.sizeMisses >= 2 { updated.isSizeStuck = true }
             }
             // Otherwise the position goes first: a growing window then has room for its size.
-            let topLeft = CGPoint(x: frame.topLeftX.rounded(), y: frame.topLeftY.rounded())
+            var topLeft = CGPoint(x: frame.topLeftX.rounded(), y: frame.topLeftY.rounded())
+            // But not further down (or right) than the size that's showing leaves room for, when the window is getting
+            // shorter (or narrower) on the way: a window sent from one half of a screen to its bottom row moves down,
+            // gets shorter and grows wider at once, and moved down while still its old height it pokes out of the
+            // bottom of its screen. Onto the main screen, if that's the one below: an Electron or Chromium window is
+            // then pulled under the menu bar there, cut to that screen's height, and refuses every size after.
+            let goesDownShrinking = animation.to.topLeftY > animation.from.topLeftY + 0.5 && animation.to.height < animation.from.height - 0.5
+            let goesRightShrinking = animation.to.topLeftX > animation.from.topLeftX + 0.5 && animation.to.width < animation.from.width - 0.5
+            if !animation.isLongTrip, goesDownShrinking || goesRightShrinking, let shown = windowServerRect(id)?.size {
+                if goesDownShrinking { topLeft.y = min(topLeft.y, (max(animation.from.maxY, animation.to.maxY) - shown.height).rounded()) }
+                if goesRightShrinking { topLeft.x = min(topLeft.x, (max(animation.from.maxX, animation.to.maxX) - shown.width).rounded()) }
+            }
             // A failed write means the window is gone (closed, or its app quit).
             var isAlive = true
             if animation.writtenTopLeft.map({ abs($0.x - topLeft.x) >= 0.5 || abs($0.y - topLeft.y) >= 0.5 }) ?? true {
