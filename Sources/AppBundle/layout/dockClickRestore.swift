@@ -32,10 +32,13 @@ func restoreMinimizedWindowAfterDockClick(at click: Point) {
 
 /// The app whose Dock icon is at `point` (in screen coordinates from the top left), if that's what is there.
 private func dockApplicationUrl(at point: CGPoint) -> URL? {
-    let systemWide = AXUIElementCreateSystemWide()
-    AXUIElementSetMessagingTimeout(systemWide, 0.5)
+    // Asked of the Dock itself, not of the whole system: that would ask whichever app is in front (a busy one, for a
+    // click on the menu bar), and a timeout set on the system-wide element is set for every element in the process.
+    guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return nil }
+    let dockElement = AXUIElementCreateApplication(dock.processIdentifier)
+    AXUIElementSetMessagingTimeout(dockElement, 0.5)
     var element: AXUIElement?
-    guard AXUIElementCopyElementAtPosition(systemWide, Float(point.x), Float(point.y), &element) == .success, let element else { return nil }
+    guard AXUIElementCopyElementAtPosition(dockElement, Float(point.x), Float(point.y), &element) == .success, let element else { return nil }
     var subrole: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole) == .success,
           subrole as? String == "AXApplicationDockItem"
