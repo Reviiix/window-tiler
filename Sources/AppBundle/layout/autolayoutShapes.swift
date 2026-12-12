@@ -46,7 +46,7 @@ func applyAutolayoutShapes() {
         if previous == ids { continue }
         tiledWindowsByWorkspace[workspace.name] = ids
         if ids.isSubset(of: previous) {
-            if windows.count == 2 && !(root.orientation == .h && root.children.count == 2) {
+            if windows.count == 2 && !(root.orientation == .h && root.inhabitedChildren.count == 2) {
                 arrange(root, windows)
             }
             continue
