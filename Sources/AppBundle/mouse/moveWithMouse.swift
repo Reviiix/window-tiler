@@ -69,7 +69,7 @@ private func moveTilingWindow(_ window: Window) {
             // Frame animation patch: with the autolayout program, wait for the mouse to be released
             // (dropTilingWindowOnOtherMonitorIfNeeded), so the other monitor doesn't re-tile into an extra column while
             // the window is dragged over it and then re-tile again when the program rebuilds its layout.
-            if isAutolayoutInstalled { windowDraggedToOtherMonitorId = window.windowId; return }
+            if isAutolayoutOn { windowDraggedToOtherMonitorId = window.windowId; return }
             let parent: TilingContainer
             let index: Int
             if let swapTarget,
@@ -155,7 +155,7 @@ func dropTilingWindowOnOtherMonitorIfNeeded() -> Bool {
         windowDraggedToOtherMonitorId = nil
         windowMovedWithMouseId = nil
     }
-    guard isAutolayoutInstalled,
+    guard isAutolayoutOn,
           let window = currentlyManipulatedWithMouseWindowId.flatMap({ Window.get(byId: $0) }) ?? globalFocus.windowOrNil,
           case .tilingContainer = window.windowParentCases,
           let sourceWorkspace = window.nodeWorkspace

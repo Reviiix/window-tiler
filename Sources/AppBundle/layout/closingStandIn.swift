@@ -14,7 +14,7 @@ private let standInCornerRadius: CGFloat = 12
 @MainActor
 func showClosingStandIn(for window: MacWindow) {
     defer { windowsWithTileHandedOn.remove(window.windowId) }
-    guard isAutolayoutInstalled, frameAnimationDuration > 0,
+    guard isAutolayoutOn, frameAnimationDuration > 0,
           !windowsWithTileHandedOn.contains(window.windowId),
           NSWorkspace.shared.frontmostApplication?.bundleIdentifier != lockScreenAppBundleId,
           window.parent is TilingContainer,

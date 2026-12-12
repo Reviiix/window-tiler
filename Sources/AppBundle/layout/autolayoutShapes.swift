@@ -14,9 +14,11 @@ import Common
 // stacked are put side by side. Manual changes with the same windows are left alone.
 // Only shown windows count: a background macOS tab (with experimental-native-tabs) or a window on another macOS Space
 // doesn't take a slot.
-// On for as long as ~/.config/aerospace/bin/autolayout exists (Leon's program for "Empty" labels and monitor changes).
+// Always on in this build. (It used to depend on a helper program, ~/.config/aerospace/bin/autolayout, which also
+// renamed workspaces to label empty screens and pulled windows back after a monitor was unplugged. The renaming
+// fought AeroSpace and is gone; the menu bar numbers the screens itself, and gatherStrandedWindows() does the rest.)
 
-let isAutolayoutInstalled = FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.config/aerospace/bin/autolayout")
+let isAutolayoutOn = !isUnitTest
 
 private let maxWindowsPerScreen = 4
 
@@ -24,10 +26,11 @@ private let maxWindowsPerScreen = 4
 
 @MainActor
 func applyAutolayoutShapes() {
-    guard isAutolayoutInstalled else { return }
+    guard isAutolayoutOn else { return }
     // Brings the containers' life status up to date, so only windows that are shown count (with
     // experimental-native-tabs, a macOS tab group is one window: its background tabs are invisible).
     for workspace in Workspace.all { workspace.normalizeContainers() }
+    gatherStrandedWindows()
     moveOverflowingNewWindows()
     for workspace in Workspace.all where workspace.isVisible {
         let root = workspace.rootTilingContainer
@@ -59,6 +62,51 @@ func applyAutolayoutShapes() {
         arrange(root, order)
     }
     for workspace in Workspace.all { workspace.normalizeContainers() }
+}
+
+/// The screen is built into its shape again on the next pass, in tree order (after `flatten-workspace-tree`, which is
+/// how the layout is reset by hand).
+@MainActor
+func autolayoutForgetShape(of workspace: Workspace) {
+    tiledWindowsByWorkspace[workspace.name] = nil
+}
+
+/// Workspaces aren't switched in this setup, so a window on a workspace no screen is showing can't be reached (its
+/// monitor was unplugged or switched off). Such windows come to the focused screen; from there the usual rules apply
+/// (a full screen passes them on, then they float). Only once the monitors have been as they are for a while: when the
+/// Mac wakes, the monitors come back one at a time, and their windows should be left for them.
+@MainActor private var strandedSince: CFAbsoluteTime? = nil
+@MainActor private var gatherTask: Task<(), any Error>? = nil
+private let strandedGracePeriod: CFTimeInterval = 8
+@MainActor
+private func gatherStrandedWindows() {
+    let stranded = Workspace.all.filter { !$0.isVisible }
+        .flatMap { $0.rootTilingContainer.allLeafWindowsRecursive + $0.floatingWindows }
+    guard !stranded.isEmpty, NSWorkspace.shared.frontmostApplication?.bundleIdentifier != lockScreenAppBundleId else {
+        strandedSince = nil
+        return
+    }
+    let now = CFAbsoluteTimeGetCurrent()
+    guard let since = strandedSince, now - since >= strandedGracePeriod else {
+        if strandedSince == nil { strandedSince = now }
+        if gatherTask == nil {
+            gatherTask = Task.startUnstructured { @MainActor in
+                try? await Task.sleep(for: .milliseconds(Int(strandedGracePeriod * 1000) + 200))
+                gatherTask = nil
+                scheduleCancellableCompleteRefreshSession(.ax("gatherStrandedWindows"))
+            }
+        }
+        return
+    }
+    strandedSince = nil
+    let target = globalFocus.workspace.isVisible ? globalFocus.workspace : mainMonitorInfo.visibleWorkspace
+    for window in stranded {
+        if window.isFloating {
+            window.bindAsFloatingWindow(to: target)
+        } else {
+            window.bind(to: target.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+        }
+    }
 }
 
 /// A macOS tab that came to the front took the tile of `old` (MacApp.applyWindowStatuses): the screen's window set
