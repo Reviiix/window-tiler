@@ -1073,7 +1073,7 @@ final class FrameAnimator {
         // step()). A look is a few microseconds.
         let landingTimer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.001, 0.001, 0, 0) { [weak self] _ in
             guard let self else { return }
-            var didLeapfrogLand = false
+            var landed: Set<UInt32> = []
             for (id, animation) in self.animations where animation.followsShownSize || animation.leapfrogs && animation.sizeAskedAt != nil {
                 guard let shown = windowServerRect(id)?.size, let last = animation.shownSize,
                       abs(shown.width - last.width) >= 1 || abs(shown.height - last.height) >= 1
@@ -1081,12 +1081,14 @@ final class FrameAnimator {
                 if animation.leapfrogs {
                     self.animations[id]?.sizeAskedAt = nil
                     self.animations[id]?.shownSize = shown
-                    didLeapfrogLand = true
+                    landed.insert(id)
                 } else {
                     _ = self.placeForShownSize(id)
                 }
             }
-            if didLeapfrogLand { self.step() } // its next step starts the moment the last one shows
+            // Its next step starts the moment the last one shows. Only its own: the app's other slides keep to the
+            // screen's frames, and an extra step would be a redraw nobody sees.
+            if !landed.isEmpty { self.step(only: landed) }
             // AppKit keeps a window's title bar clear of the menu bar of the screen it takes the window to be on, and
             // on the way up to another screen it sometimes applies that to a position it was given: the window drops
             // back under the menu bar for a frame, a flash of the whole window a hand's width lower. Seen within a
@@ -1139,7 +1141,8 @@ final class FrameAnimator {
         }
     }
 
-    private func step() {
+    /// `only`: just these windows' slides (one whose size has just shown), not a step in time with the screen.
+    private func step(only: Set<UInt32>? = nil) {
         // The user grabbed something: hand over immediately so a drag or resize is never fought or misread. Slides that
         // the drag itself set off (a window making room for the dragged one) carry on.
         if isLeftMouseButtonPressed {
@@ -1148,7 +1151,7 @@ final class FrameAnimator {
             if animations.isEmpty { return }
         }
         let stepStart = CFAbsoluteTimeGetCurrent()
-        for (id, animation) in animations {
+        for (id, animation) in animations where only?.contains(id) ?? true {
             let progress = min(1, (stepStart - animation.start) / animation.duration)
             // At the end of a slide that follows the size being shown, the last size is asked for and given a moment to
             // show, so the window's last move lands with it.
@@ -1305,7 +1308,9 @@ final class FrameAnimator {
         }
         // Too slow to look smooth (a busy or heavy app): finish now rather than stutter and hold up its AX thread. A
         // single slow step is let go: a window crossing to a screen with another scale redraws once on the way.
-        if CFAbsoluteTimeGetCurrent() - stepStart > Self.slowStepLimit {
+        if only != nil {
+            // not a whole step: nothing to judge the app's speed by
+        } else if CFAbsoluteTimeGetCurrent() - stepStart > Self.slowStepLimit {
             slowSteps += 1
             if slowSteps >= Self.slowStepsBeforeGivingUp { finishAll() }
         } else {
