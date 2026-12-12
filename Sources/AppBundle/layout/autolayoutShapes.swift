@@ -46,9 +46,10 @@ func applyAutolayoutShapes() {
         if previous == ids { continue }
         tiledWindowsByWorkspace[workspace.name] = ids
         if ids.isSubset(of: previous) {
-            if windows.count == 2 && !(root.orientation == .h && root.inhabitedChildren.count == 2) {
-                arrange(root, windows)
-            }
+            // Two left are always side by side and the same size, whatever the shape they're left over from: the
+            // survivor of a column takes the column's width with it, so a divider that had been moved (by hand, or by
+            // an app resizing itself with the mouse button down) left the two unequal for good.
+            if windows.count == 2 { arrange(root, windows) }
             continue
         }
         guard (2...maxWindowsPerScreen).contains(windows.count) else { continue }
