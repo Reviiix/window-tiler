@@ -2,12 +2,12 @@ import Foundation
 
 // ---------- Frame animation patch: a log of what can't be seen from outside ----------
 // Which windows were taken to have a minimum size, which were corrected and why, when a divider was moved or a shape
-// rebuilt. Off unless the file ~/.aerospace-animated.log exists when AeroSpace starts; lines are appended to it:
+// rebuilt. Off unless the file ~/.window-tiler.log exists when the app starts; lines are appended to it:
 //
-//     touch ~/.aerospace-animated.log    (then restart AeroSpace; delete the file to turn it off again)
+//     touch ~/.window-tiler.log    (then restart the app; delete the file to turn it off again)
 
 private let animatedLogFile: FileHandle? = {
-    let path = NSHomeDirectory() + "/.aerospace-animated.log"
+    let path = NSHomeDirectory() + "/.window-tiler.log"
     guard FileManager.default.fileExists(atPath: path), let file = FileHandle(forWritingAtPath: path),
           (try? file.seekToEnd()) != nil
     else { return nil }

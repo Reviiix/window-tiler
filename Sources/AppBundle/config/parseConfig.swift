@@ -315,7 +315,7 @@ struct ParseConfigResult {
         c.warnings.append(.init(.emptyRoot, msg))
     }
     if let running = unsafe _experimentalNativeTabs, running != config.experimentalNativeTabs {
-        c.warnings.append(.init(.rootKey("experimental-native-tabs"), "Restart AeroSpace to change it from \(running) to \(config.experimentalNativeTabs)"))
+        c.warnings.append(.init(.rootKey("experimental-native-tabs"), "Restart Window Tiler to change it from \(running) to \(config.experimentalNativeTabs)"))
     }
     return ParseConfigResult(config: config, errors: c.errors, warnings: c.warnings)
 }

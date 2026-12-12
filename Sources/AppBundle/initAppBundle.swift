@@ -75,13 +75,13 @@ struct ServerArgs: Sendable {
 }
 
 private let serverHelp = """
-    USAGE: \(CommandLine.arguments.first ?? "AeroSpace.app/Contents/MacOS/AeroSpace") [<options>]
+    USAGE: \(CommandLine.arguments.first ?? "Window Tiler.app/Contents/MacOS/WindowTiler") [<options>]
 
     OPTIONS:
       -h, --help              Print help
       -v, --version           Print AeroSpace.app version
-      --config-path <path>    Config path. It will take priority over ~/.aerospace.toml
-                              and ${XDG_CONFIG_HOME}/aerospace/aerospace.toml
+      --config-path <path>    Config path. It will take priority over ~/.window-tiler.toml
+                              and ${XDG_CONFIG_HOME}/window-tiler/window-tiler.toml
       --read-only             Disable window management.
                               Useful if you want to use only debug-windows or other query commands.
     """
