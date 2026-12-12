@@ -103,6 +103,13 @@ func autolayoutHome(of window: Window) -> Workspace? {
     return Workspace.all.first { $0.name == saved.workspace && $0.isVisible }
 }
 
+/// A window that closes while it's away isn't coming back.
+@MainActor
+func autolayoutWindowClosed(_ windowId: OpaqueWindowId) {
+    savedSlots[windowId] = nil
+    returningSlots[windowId] = nil
+}
+
 @MainActor
 func autolayoutWindowReturned(_ window: Window, to workspace: Workspace) {
     guard let saved = savedSlots.removeValue(forKey: window.windowId), saved.workspace == workspace.name else { return }

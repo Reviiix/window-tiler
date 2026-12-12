@@ -289,6 +289,13 @@ final class MacApp: AbstractApp {
 
     /// Frame animation patch: ends the window's slide where it is and forgets the frame it was given, so nothing more
     /// is written to it (the user sent it into macOS full screen or minimised it).
+    /// Frame animation patch: the window has closed. What was kept about its frame goes with it.
+    func forgetClosedWindow(_ windowId: OpaqueWindowId) {
+        guard let nativeId = nativeWindowId(of: windowId) else { return }
+        WindowLeastSizes.shared.forget(pid: pid, id: nativeId)
+        _ = thread?.runInLoopAsync(job: RunLoopJob(.nonCancellable)) { [frameAnimator] _ in frameAnimator.threadGuarded.windowClosed(nativeId) }
+    }
+
     func stopFrameAnimation(_ windowId: OpaqueWindowId) {
         guard let nativeId = nativeWindowId(of: windowId) else { return }
         _ = withWindowAsync(windowId, .cancellable) { [frameAnimator] _, _ in frameAnimator.threadGuarded.stop(nativeId) }
@@ -1029,6 +1036,14 @@ final class FrameAnimator {
         lastTargets[id] = nil
         refusals[id] = nil
         checkChains[id] = nil
+    }
+
+    /// The window has closed: nothing about it is kept.
+    func windowClosed(_ id: UInt32) {
+        forget(id)
+        parked.remove(id)
+        smallSizeFixes[id] = nil
+        stopTimerIfIdle()
     }
 
     /// In macOS full screen, or minimised (or on its way there): not a window to write a tile's frame to.

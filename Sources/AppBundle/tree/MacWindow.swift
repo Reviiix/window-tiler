@@ -92,6 +92,8 @@ final class MacWindow: Window {
             return
         }
         showClosingStandIn(for: self) // frame animation patch
+        macApp.forgetClosedWindow(windowId) // frame animation patch
+        autolayoutWindowClosed(windowId) // frame animation patch
         if !skipClosedWindowsCache { cacheClosedWindowIfNeeded() }
         let parent = unbindFromParent().parent
         let deadWindowWorkspace = parent.nodeWorkspace
