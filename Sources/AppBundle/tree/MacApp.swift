@@ -873,8 +873,12 @@ final class FrameAnimator {
         /// first asked for.
         var shownSize: CGSize? = nil
         var sizeAskedAt: CFAbsoluteTime? = nil
-        /// The slide is over, bar waiting for the last size to show (until `landingDeadline`).
+        /// How many sizes in a row a leapfrogging slide has waited for in vain.
+        var sizeMisses = 0
+        /// The slide is over, bar waiting for the last size to show (until `landingDeadline`): `landingSize`, which
+        /// is the tile's unless the app stops short of it.
         var landingDeadline: CFAbsoluteTime? = nil
+        var landingSize: CGSize? = nil
     }
 
     private var animations: [UInt32: Animation] = [:]
@@ -1081,6 +1085,7 @@ final class FrameAnimator {
                 if animation.leapfrogs {
                     self.animations[id]?.sizeAskedAt = nil
                     self.animations[id]?.shownSize = shown
+                    self.animations[id]?.sizeMisses = 0
                     landed.insert(id)
                 } else {
                     _ = self.placeForShownSize(id)
@@ -1163,12 +1168,15 @@ final class FrameAnimator {
                     _ = animation.window.set(Ax.sizeAttr, animation.to.size)
                     landing.writtenSize = animation.to.size
                 }
+                // What the app says it has now is all it's going to show: a window that stops short of its tile
+                // (Terminal, at its text grid) was waited on for the whole of the landing time, and then hopped.
+                landing.landingSize = animation.window.getIndividual(Ax.sizeAttr).valueOrNil ?? animation.to.size
                 animations[id] = landing
                 _ = placeForShownSize(id)
                 continue
             }
-            if let deadline = animation.landingDeadline, stepStart < deadline,
-               let shown = windowServerRect(id)?.size, abs(shown.width - animation.to.width) > 1 || abs(shown.height - animation.to.height) > 1
+            if let deadline = animation.landingDeadline, stepStart < deadline, let shown = windowServerRect(id)?.size,
+               let last = animation.landingSize, abs(shown.width - last.width) > 1 || abs(shown.height - last.height) > 1
             {
                 continue // still waiting for the last size
             }
@@ -1274,7 +1282,11 @@ final class FrameAnimator {
             // does. The edge then comes away once and closes up smoothly instead of flickering.
             if animation.leapfrogs, let askedAt = animation.sizeAskedAt {
                 if stepStart - askedAt <= Self.sizeStuckTime { continue }
-                updated.isSizeStuck = true // not taking sizes: carry on as an ordinary slide
+                // That size never showed. One such is let go and the slide steps on; after two in a row the app
+                // isn't taking sizes, and it carries on as an ordinary slide.
+                updated.sizeAskedAt = nil
+                updated.sizeMisses += 1
+                if updated.sizeMisses >= 2 { updated.isSizeStuck = true }
             }
             // Otherwise the position goes first: a growing window then has room for its size.
             let topLeft = CGPoint(x: frame.topLeftX.rounded(), y: frame.topLeftY.rounded())
@@ -1289,11 +1301,23 @@ final class FrameAnimator {
             if isAlive, animation.resizes,
                animation.writtenSize.map({ abs($0.width - frame.width) >= 0.5 || abs($0.height - frame.height) >= 0.5 }) ?? true
             {
+                let waitsForSize = animation.leapfrogs && !updated.isSizeStuck
+                let before = waitsForSize ? windowServerRect(id)?.size : nil
                 isAlive = animation.window.set(Ax.sizeAttr, frame.size)
                 updated.writtenSize = frame.size
-                if animation.leapfrogs && !updated.isSizeStuck {
-                    updated.sizeAskedAt = CFAbsoluteTimeGetCurrent()
-                    updated.shownSize = windowServerRect(id)?.size
+                if waitsForSize {
+                    // The next step waits for this size to show, unless the app says straight away that it has kept
+                    // the one it had (a step smaller than Terminal's text grid, a window at its largest): there's
+                    // nothing to wait for then, and waiting froze the slide for 50 ms and cost it the rest of its
+                    // leapfrogging. Apps answer with the new size at once, well before they show it.
+                    var isKept = false
+                    if let before, let now = animation.window.getIndividual(Ax.sizeAttr).valueOrNil {
+                        isKept = abs(now.width - before.width) < 1 && abs(now.height - before.height) < 1
+                    }
+                    if !isKept {
+                        updated.sizeAskedAt = CFAbsoluteTimeGetCurrent()
+                        updated.shownSize = before ?? windowServerRect(id)?.size
+                    }
                 }
             }
             guard isAlive else {
