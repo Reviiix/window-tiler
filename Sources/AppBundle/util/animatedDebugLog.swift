@@ -8,11 +8,14 @@ import Foundation
 
 private let animatedLogFile: FileHandle? = {
     let path = NSHomeDirectory() + "/.aerospace-animated.log"
-    guard FileManager.default.fileExists(atPath: path), let file = FileHandle(forWritingAtPath: path) else { return nil }
-    file.seekToEndOfFile()
+    guard FileManager.default.fileExists(atPath: path), let file = FileHandle(forWritingAtPath: path),
+          (try? file.seekToEnd()) != nil
+    else { return nil }
     return file
 }()
 private let animatedLogQueue = DispatchQueue(label: "aerospace.animated.log")
+/// Only on the log queue. After a write that failed (a full disk), nothing more is written.
+private nonisolated(unsafe) var hasAnimatedLogFailed = false
 let isAnimatedLogOn = animatedLogFile != nil
 
 /// From any thread. The message is only built when the log is on.
@@ -20,5 +23,9 @@ func logAnimated(_ message: @autoclosure () -> String) {
     guard let file = animatedLogFile else { return }
     let time = Date().timeIntervalSince1970
     let line = String(format: "%.3f ", time.truncatingRemainder(dividingBy: 100_000)) + message() + "\n"
-    animatedLogQueue.async { file.write(Data(line.utf8)) }
+    // (The older write(_:) raises an Objective-C exception on failure, which would take AeroSpace down with it.)
+    animatedLogQueue.async {
+        if hasAnimatedLogFailed { return }
+        do { try file.write(contentsOf: Data(line.utf8)) } catch { hasAnimatedLogFailed = true }
+    }
 }
