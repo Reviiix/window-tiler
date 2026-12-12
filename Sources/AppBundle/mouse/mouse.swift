@@ -17,10 +17,18 @@ var isLeftMouseButtonDown: Bool { NSEvent.pressedMouseButtons == 1 }
 
 @MainActor
 func isManipulatedWithMouse(_ window: Window) async throws -> Bool {
-    try await (!window.isHiddenInCorner && // Don't allow to resize/move windows of hidden workspaces
+    let isCandidate = try await (!window.isHiddenInCorner && // Don't allow to resize/move windows of hidden workspaces
         isLeftMouseButtonDown &&
         (currentlyManipulatedWithMouseWindowId == nil || window.windowId == currentlyManipulatedWithMouseWindowId))
         .andAsync { @Sendable @MainActor in try await getNativeFocusedWindow(.cancellable) == window }
+    // Frame animation patch: and the pointer has to be on the window, or on its edge. A window that moves or resizes by
+    // itself while the button is down somewhere else isn't being dragged: one coming back from the Dock while its icon
+    // is being clicked was taken for a drag to the screen the pointer was on and dropped there, and an app applying a
+    // frame late was taken for the user moving a divider.
+    guard isCandidate, window.windowId != currentlyManipulatedWithMouseWindowId else { return isCandidate }
+    guard let rect = try await window.getAxRect(.cancellable) else { return false }
+    let mouse = mouseLocation, grip: CGFloat = 16
+    return mouse.x >= rect.minX - grip && mouse.x <= rect.maxX + grip && mouse.y >= rect.minY - grip && mouse.y <= rect.maxY + grip
 }
 
 /// Same motivation as in monitorFrameNormalized

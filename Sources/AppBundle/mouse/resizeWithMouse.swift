@@ -76,7 +76,17 @@ private func resizeWithMouse(_ window: Window) async throws { // todo cover with
                     (lastAppliedLayoutRect.minY - rect.minY, uParent, 0,                        uOwnIndex),               // Vertical, to the up of the window
                     (rect.maxX - lastAppliedLayoutRect.maxX, rParent, rOwnIndex.map { $0 + 1 }, rParent?.children.count), // Horizontal, to the right of the window
                 ]
-                for (diff, parent, startIndex, untilIndex) in table {
+                // Frame animation patch: an edge only counts as dragged if the button went down on it. A window that
+                // resizes itself while the button is held somewhere inside it (Brave applying a frame late while a
+                // tab is being pressed) isn't the user moving a divider, and mustn't change how the screen is shared.
+                let grabbed = lastLeftMouseDownLocation, grip: CGFloat = 24
+                let isGrabbed: [Bool] = [
+                    grabbed.map { abs($0.x - lastAppliedLayoutRect.minX) <= grip } ?? true,
+                    grabbed.map { abs($0.y - lastAppliedLayoutRect.maxY) <= grip } ?? true,
+                    grabbed.map { abs($0.y - lastAppliedLayoutRect.minY) <= grip } ?? true,
+                    grabbed.map { abs($0.x - lastAppliedLayoutRect.maxX) <= grip } ?? true,
+                ]
+                for (edge, (diff, parent, startIndex, untilIndex)) in table.enumerated() where isGrabbed[edge] {
                     if let parent, let startIndex, let untilIndex, untilIndex - startIndex > 0 && abs(diff) > 5 { // 5 pixels should be enough to fight with accumulated floating precision error
                         let orientation = parent.orientation
 
