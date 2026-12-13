@@ -1,9 +1,10 @@
 // testapp <cmdfile> <logfile>: a test app whose windows can be made awkward in the ways real apps are. It is driven by
 // lines appended to cmdfile and reports to logfile. Copy the binary under other names to get several "apps".
-//   open [w=640 h=420 minw= minh= maxw= maxh= incw= inch= slow=<ms> late=<ms> tabs=1]
+//   open [w=640 h=420 minw= minh= maxw= maxh= incw= inch= slow=<ms> late=<ms> tabs=1 like=<cgId>]
 //                      -> logs "open <cgWindowId>". inc*: the size snaps to a grid (Terminal). slow: each resize takes
 //                         that long to draw (a heavy app). late: a frame set from outside is only applied
 //                         that much later (an app that's slow to get to its messages). tabs: joins the app's tab group.
+//                         like: opens exactly on top of that window, as a JetBrains IDE opens a second project.
 //   close|min|unmin|fs|front <cgId>      close, minimise, un-minimise, toggle native full screen, bring to front
 //   tab <cgId>                           open a new window as a tab of that one -> logs "open <newId>"
 //   bubble <cgId> [count=5] [ms=500]     a link-preview bubble like a browser's (a 242x22 borderless window that says it's
@@ -73,6 +74,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
         let v = SlowView(frame: .zero); v.slowMs = o["slow"] ?? 0
         v.label = w.title + o.filter { $0.key != "w" && $0.key != "h" }.sorted { $0.key < $1.key }.map { " \($0.key)=\($0.value)" }.joined()
         w.contentView = v; n += 1
+        if let id = o["like"], let other = windows.first(where: { $0.windowNumber == id }) { w.setFrame(other.frame, display: false) }
         windows.append(w)
         return w
     }
