@@ -252,7 +252,7 @@ extension TreeNode {
     /// Frame animation patch: the least room this node's windows have shown they need along `orientation`, without
     /// the gaps around it. 0 if none of them has shown a limit.
     @MainActor
-    fileprivate func leastSize(_ orientation: Orientation, rawGap: CGFloat) -> CGFloat {
+    func leastSize(_ orientation: Orientation, rawGap: CGFloat) -> CGFloat {
         switch nodeCases {
             case .window(let window):
                 guard let window = window as? MacWindow, let nativeId = window.macApp.nativeWindowId(of: window.windowId) else { return 0 }
