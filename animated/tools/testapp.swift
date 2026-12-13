@@ -1,9 +1,10 @@
 // testapp <cmdfile> <logfile>: a test app whose windows can be made awkward in the ways real apps are. It is driven by
 // lines appended to cmdfile and reports to logfile. Copy the binary under other names to get several "apps".
-//   open [w=640 h=420 minw= minh= maxw= maxh= incw= inch= slow=<ms> late=<ms> tabs=1]
+//   open [w=640 h=420 minw= minh= maxw= maxh= incw= inch= slow=<ms> late=<ms> tabs=1 hideonclose=1]
 //                      -> logs "open <cgWindowId>". inc*: the size snaps to a grid (Terminal). slow: each resize takes
 //                         that long to draw (a heavy app). late: a frame set from outside is only applied
 //                         that much later (an app that's slow to get to its messages). tabs: joins the app's tab group.
+//                         hideonclose: the red button only hides the window, as Slack's does.
 //   close|min|unmin|fs|front <cgId>      close, minimise, un-minimise, toggle native full screen, bring to front
 //   tab <cgId>                           open a new window as a tab of that one -> logs "open <newId>"
 //   bubble <cgId> [count=5] [ms=500]     a link-preview bubble like a browser's (a 242x22 borderless window that says it's
@@ -32,6 +33,9 @@ final class SlowView: NSView {
 }
 final class LateWindow: NSWindow {
     var lateMs = 0; private var isApplyingLate = false
+    // The red button only hides the window, as Electron apps (Slack) and Fork do.
+    var hidesOnClose = false
+    override func performClose(_ sender: Any?) { if hidesOnClose { orderOut(nil) } else { super.performClose(sender) } }
     // A frame set through accessibility arrives here. "late" windows put it off, like a busy Chromium window.
     override func setFrame(_ frameRect: NSRect, display flag: Bool) {
         if lateMs > 0 && !isApplyingLate && !inLiveResize && isVisible {
@@ -65,6 +69,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
                            styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false; w.title = "\(ProcessInfo.processInfo.processName) \(n)"; w.backgroundColor = colors[n % colors.count]
         w.lateMs = o["late"] ?? 0
+        w.hidesOnClose = o["hideonclose"] == 1
         w.tabbingMode = o["tabs"] == 1 ? .preferred : .disallowed
         if o["tabs"] == 1 { w.tabbingIdentifier = "testapp" }
         if o["minw"] != nil || o["minh"] != nil { w.contentMinSize = NSSize(width: o["minw"] ?? 100, height: o["minh"] ?? 100) }
