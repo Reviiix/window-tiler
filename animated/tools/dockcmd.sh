@@ -9,6 +9,9 @@ cd ${0:A:h}; before=($(window-tiler list-windows --monitor all --format '%{windo
 window-tiler focus-monitor ${1:-2} 2>/dev/null
 for i in 1 2; do echo open >> $A/o; sleep 1.2; done
 ($A/tdockz $A/c $A/l >/dev/null 2>&1 &); sleep 1; echo open >> $A/c; sleep 1.5
+# Put on the screen asked for: a new window goes where focus is, which a click elsewhere during the test moves, and the
+# command-click would then minimise whatever else is on that screen.
+for w in $(cat $A/ol $A/l | awk '/^open/ {print $2}'); do window-tiler move-node-to-monitor --window-id $w ${1:-2} 2>/dev/null; done; sleep 1.5
 show() { print -r -- "-- $1"; ./bin/wins | awk '$3==1 && /t(dock|other)z/ {print "    "$1": "$4,$5,$6,$7,$8}' | sort; }
 finders() { ./bin/wins | awk '$3==1 && $8=="Finder"' | wc -l | tr -d ' '; }
 mine=$(grep '^open' $A/l | awk '{print $2}'); others=($(grep '^open' $A/ol | awk '{print $2}'))
