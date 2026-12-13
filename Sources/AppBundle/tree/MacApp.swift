@@ -1665,6 +1665,14 @@ final class FrameAnimator {
                            abs(after.width - actual.width) <= 1, abs(after.height - actual.height) <= 1
                         {
                             self.windowsShrinkingFirstDidNothingFor.insert(id)
+                            // Asked for a clearly smaller size and didn't budge: that's as small as its app lets it go
+                            // (Fork won't go below 752 wide, 16 more than half the laptop). The layout is told, as for
+                            // a window that's further out, so it gets that much room and its neighbour the rest instead
+                            // of the two overlapping. A window snapping to a text grid does shrink, so isn't caught.
+                            let width = isTooWide ? actual.width : 0, height = isTooTall ? actual.height : 0
+                            if WindowLeastSizes.shared.note(pid: self.pid, id: id, width: width, height: height) {
+                                Task { @MainActor in scheduleCancellableCompleteRefreshSession(.ax("windowLeastSize")) }
+                            }
                         }
                     }
                 }
