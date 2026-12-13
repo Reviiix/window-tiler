@@ -10,7 +10,7 @@ quit if the tool launched it.
 ## Build
 
     cd animated/tools && mkdir -p bin
-    for t in testapp wins trackall drag click dockicon follow; do swiftc -O $t.swift -o bin/$t; done
+    for t in testapp wins trackall drag click dockicon follow unmin; do swiftc -O $t.swift -o bin/$t; done
 
 `bin/` and `runs/` are not in git.
 
@@ -22,8 +22,9 @@ quit if the tool launched it.
 | `wins` | Every window: id, pid, on screen or not, x y w h, owner. Also the screens. |
 | `trackall <ms> <interval ms>` | Samples every window's frame for a while. One line per change: time, id, owner, x y w h. |
 | `drag x1 y1 x2 y2 [ms] [hold ms]` | A mouse drag. |
-| `click x y` / `click key <keycode>` | A click or a key press. |
+| `click x y [count] [cmd]` / `click key <keycode>` | A click (a double-click with count 2, a command-click with cmd) or a key press. |
 | `dockicon <app name>` | Where that app's Dock icon is. |
+| `unmin <window id>...` | Un-minimises those windows, whoever's they are: for tests that minimise windows they didn't open. |
 | `analyze.py <trace> <window id>` | Steps, gaps between steps and direction changes for one window in a `trackall` trace. |
 | `matrix.py --seed N --steps N` | A random walk of opens, closes, moves, swaps, drags, minimises, tabs and full screens on test windows of every kind. After each action it checks every screen is in one of the 1 to 4 window shapes and that nothing jumped, wobbled or was slow to settle. Results in `runs/<stamp>-seedN/log.txt`. `--only a,b` limits the actions. |
 | `appprobe.py [apps]` | Launches real apps one at a time beside test windows and records how each took to a half and a quarter tile. |
@@ -37,6 +38,7 @@ quit if the tool launched it.
 | `rowdown.sh [n]` | Claude's window (Electron) sent from the right half of the left screen to its bottom row: it should never drop onto the laptop screen below. |
 | `bubble.sh [monitor] [count] [ms]` | Flashes a link-preview bubble (a help-tag window, as browsers show for links) at a window's bottom left: the window should keep its size and the bubble never get a tile. |
 | `fillscreen.sh [monitor]` | Double-clicks a window's content, then its title bar: only the title bar should minimise the screen's other windows and leave it filling the screen. Restores them at the end. |
+| `dockcmd.sh [monitor]` | Command-clicks a test app's Dock icon while another app's windows share its screen: it should come forward filling the screen with no Finder window opening, and again from minimised. Puts back every window it minimised, yours included. |
 | `disabled.sh [monitor]` | Disables Window Tiler, then drags, resizes, opens, closes and minimises windows: each should stay as macOS leaves it. Enables it again at the end. |
 | `closetab.sh [monitor] [same\|other] [tabs] [rounds]` | Closes the front tab of a group one at a time: the tab that comes forward should be the group's size from its first frame. |
 | `report.sh [--titles] [lines]` | Everything a bug report needs (versions, screens, windows, config, the end of the debug log) as Markdown, for the bug report form: `report.sh \| pbcopy`. |

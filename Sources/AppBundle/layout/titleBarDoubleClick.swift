@@ -33,10 +33,7 @@ func fillScreenAfterTitleBarDoubleClick(at click: Point, clickCount: Int, modifi
           let tile = window.lastAppliedLayoutPhysicalRect,
           click.y >= tile.topLeftY, click.y - tile.topLeftY < titleBarBandHeight
     else { return }
-    let others = (workspace.rootTilingContainer.allLeafWindowsRecursive + workspace.floatingWindows)
-        .compactMap { $0 as? MacWindow }
-        .filter { $0 != window && $0.lifeStatus == .alive }
-    guard !others.isEmpty else { return }
+    guard !otherWindows(sharingScreenWith: window, in: workspace).isEmpty else { return }
     let pid = window.macApp.pid
     let point = CGPoint(x: click.x, y: click.y)
     Task.startUnstructured { @MainActor in
@@ -45,10 +42,26 @@ func fillScreenAfterTitleBarDoubleClick(at click: Point, clickCount: Int, modifi
             logAnimated("title bar double-click: window=\(window.windowId) on a \(role), left to the app")
             return
         }
-        logAnimated("title bar double-click: window=\(window.windowId) (\(role)) fills its screen; minimising \(others.map(\.windowId))")
-        for other in others { other.setNativeMinimized(true) }
-        scheduleCancellableCompleteRefreshSession(.globalObserverLeftMouseUp)
+        fillScreen(with: window, in: workspace, because: "title bar double-click (\(role))")
     }
+}
+
+/// Minimises every other window on `window`'s screen, so it's left alone there and fills it. Shared with a
+/// command-click on a Dock icon (dockCommandClick.swift).
+@MainActor
+func fillScreen(with window: MacWindow, in workspace: Workspace, because reason: String) {
+    let others = otherWindows(sharingScreenWith: window, in: workspace)
+    guard !others.isEmpty else { return }
+    logAnimated("\(reason): window=\(window.windowId) fills its screen; minimising \(others.map(\.windowId))")
+    for other in others { other.setNativeMinimized(true) }
+    scheduleCancellableCompleteRefreshSession(.globalObserverLeftMouseUp)
+}
+
+@MainActor
+private func otherWindows(sharingScreenWith window: MacWindow, in workspace: Workspace) -> [MacWindow] {
+    (workspace.rootTilingContainer.allLeafWindowsRecursive + workspace.floatingWindows)
+        .compactMap { $0 as? MacWindow }
+        .filter { $0 != window && $0.lifeStatus == .alive }
 }
 
 /// The accessibility role of what's at `point` in the app `pid`, asked of that app only (see dockApplicationUrl).
