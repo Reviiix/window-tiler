@@ -41,6 +41,7 @@ quit if the tool launched it.
 | `dockcmd.sh [monitor]` | Command-clicks a test app's Dock icon while another app's windows share its screen: it should come forward filling the screen with no Finder window opening, and again from minimised. Puts back every window it minimised, yours included. |
 | `disabled.sh [monitor]` | Disables Window Tiler, then drags, resizes, opens, closes and minimises windows: each should stay as macOS leaves it. Enables it again at the end. |
 | `closetab.sh [monitor] [same\|other] [tabs] [rounds]` | Closes the front tab of a group one at a time: the tab that comes forward should be the group's size from its first frame. |
+| `tabmin.sh [monitor] [tabs]` | Minimises and restores a tab group beside a plain window: the group should come back to its slot on the same screen, its background tabs never get tiles, and nothing else move. |
 | `report.sh [--titles] [lines]` | Everything a bug report needs (versions, screens, windows, config, the end of the debug log) as Markdown, for the bug report form: `report.sh \| pbcopy`. |
 | `dragacross.sh [monitor] [ms] [extra]` | Drags a window slowly across its screen and prints any point where it falls behind the pointer (`follow` samples both). |
 

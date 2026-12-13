@@ -526,6 +526,14 @@ final class MacApp: AbstractApp {
         }
     }
 
+    /// Frame animation patch: whether one of `windowIds` (this app's), other than `exception`, is minimised.
+    @MainActor private func hasMinimizedWindow(among windowIds: Set<OpaqueWindowId>, besides exception: OpaqueWindowId) async throws -> Bool {
+        for id in windowIds where id != exception {
+            if try await MacWindow.allWindowsMap[id]?.isMacosMinimized(.cancellable) == true { return true }
+        }
+        return false
+    }
+
     /// Frame animation patch: registers this app's windows and sets their life status from a refresh.
     /// A window that comes to the front of a macOS tab group (a tab switched to, a new tab, or the next tab after the
     /// front one closed) takes the tile of the tab it replaces, instead of one of its own. It's recognised by either:
@@ -551,8 +559,26 @@ final class MacApp: AbstractApp {
         seenWindowIds.formUnion(statuses.keys)
         let tiled = shownBefore.compactMap { MacWindow.allWindowsMap[$0] }.filter { $0.parent is TilingContainer }
         var arrived: [MacWindow] = []
-        for (windowId, lifeStatus) in statuses {
+        for (windowId, listedStatus) in statuses {
             guard let window = try await MacWindow.getOrRegister(windowId: windowId, macApp: self) else { continue }
+            var lifeStatus = listedStatus
+            // While a tab group is minimised its app lists every tab, each as a minimised window, so a background tab
+            // looks like a window of its own. It stays a background tab: as a window it would come back with the group
+            // and get a tile, taking the group's slot (a tab remembers it on going to the back) or the screen's last
+            // free one, so the front tab could end up on the next screen with room. A background tab not met before
+            // (Window Tiler started after the group was made) turns up here: never shown, already minimised, as
+            // another window of its app that was showing is minimised.
+            let wasBackgroundTab = window.lifeStatus == .invisible
+            if lifeStatus == .alive, !experimentalNativeTabs,
+               wasBackgroundTab || !shownBefore.contains(windowId) && newStatuses.count > 1,
+               try await window.isMacosMinimized(.cancellable)
+            {
+                let isBackgroundTab = if wasBackgroundTab { true } else { try await hasMinimizedWindow(among: shownBefore, besides: windowId) }
+                if isBackgroundTab {
+                    lifeStatus = .invisible
+                    statuses[windowId] = .invisible
+                }
+            }
             // A tiled window going to the back is a tab making way for another: its slot is remembered, for a
             // successor that only turns up after the screen has been laid out without it (autolayoutWindowReplaced).
             if lifeStatus == .invisible, window.lifeStatus == .alive, window.parent is TilingContainer, let workspace = window.nodeWorkspace {
