@@ -265,7 +265,9 @@ final class MacApp: AbstractApp {
     func getAxUiElementWindowType(_ windowId: OpaqueWindowId, _ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> ResOrTimeout<AxUiElementWindowType> {
         return try await withWindow(windowId, cm) { [nsApp, axApp, appId] window, job in
             window.getWindowType(axApp: axApp.threadGuarded, appId, nsApp.activationPolicy, windowLevel, isAppHidden: nsApp.isHidden)
-        } ?? .succ(.window)
+        } ?? .timeout // frame animation patch: gone already, or not reachable yet. Not registered this time, rather
+        // than tiled on a guess: a link-preview bubble that came and went was taken for a window and given half the
+        // screen. A real window is registered on the next refresh.
     }
 
     func isDialogHeuristic(_ windowId: OpaqueWindowId, _ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> ResOrTimeout<Bool> {
