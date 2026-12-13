@@ -32,13 +32,14 @@ final class MacApp: AbstractApp {
 
     private init(
         _ nsApp: NSRunningApplication,
+        _ pid: pid_t, // frame animation patch: not always nsApp's own (see getOrRegister)
         _ axApp: AXUIElement,
         _ axSubscriptions: [AxSubscription],
         _ thread: Thread,
     ) {
         self.nsApp = nsApp
         self.axApp = .init(axApp)
-        self.pid = nsApp.processIdentifier
+        self.pid = pid
         self.rawAppBundleId = nsApp.bundleIdentifier
         // Frame animation patch: a browser's installed web apps (YouTube, YouTube Music) run under ids of their own, but
         // their windows are the browser's and need the same handling (picture-in-picture, the tab-drag exemptions).
@@ -56,7 +57,11 @@ final class MacApp: AbstractApp {
         // Don't perceive any of the lock screen windows as real windows
         // Otherwise, false positive ax notifications might trigger that lead to gcWindows
         if nsApp.bundleIdentifier == lockScreenAppBundleId { return nil }
-        let pid = nsApp.processIdentifier
+        // Frame animation patch: an app that restarts itself while starting up (LibreOffice on its first run) can stay
+        // in the running-apps list with a process id of -1, which no accessibility call reaches, so none of its windows
+        // would ever be managed. macOS hands back that same entry when asked for the real process id, so the id is
+        // looked up from the process running the app's executable and used in place of the entry's own.
+        guard let pid = nsApp.processIdentifier > 0 ? nsApp.processIdentifier : realPid(of: nsApp) else { return nil }
         // AX requests crash if you send them to yourself
         if pid == myPid { return nil }
 
@@ -71,14 +76,14 @@ final class MacApp: AbstractApp {
 
         let thread = Thread {
             $axTaskLocalAppThreadToken.withValue(AxAppThreadToken(pid: pid, idForDebug: nsApp.idForDebug)) {
-                let axApp = AXUIElementCreateApplication(nsApp.processIdentifier)
+                let axApp = AXUIElementCreateApplication(pid)
                 let handlers: HandlerToNotifKeyMapping = unsafe [
                     (refreshObs, [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification] + (experimentalNativeTabs ? [kAXMainWindowChangedNotification] : [])),
                 ]
                 let job = RunLoopJob(.cancellable)
-                let subscriptions = (try? unsafe AxSubscription.bulkSubscribe(nsApp, axApp, job, handlers)) ?? []
+                let subscriptions = (try? unsafe AxSubscription.bulkSubscribe(pid, axApp, job, handlers)) ?? []
                 let isGood = !subscriptions.isEmpty
-                let app = isGood ? MacApp(nsApp, axApp, subscriptions, Thread.current) : nil
+                let app = isGood ? MacApp(nsApp, pid, axApp, subscriptions, Thread.current) : nil
 
                 let appAxSubscriptionsThreadGuarded = app?.appAxSubscriptions
                 let windowsThreadGuarded = app?.windows
@@ -142,9 +147,9 @@ final class MacApp: AbstractApp {
 
     // todo merge together with detectNewWindows
     func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? {
-        let nativeWindowId = try await thread?.runInLoop(cm) { [nsApp, axApp, windows] job in
+        let nativeWindowId = try await thread?.runInLoop(cm) { [pid, axApp, windows] job in
             try axApp.threadGuarded.getIndividual(Ax.focusedWindowAttr).valueOrNil
-                .flatMap { try windows.threadGuarded.getOrRegisterAxWindow(windowId: $0.windowId, $0.ax.cast, nsApp, job) }?
+                .flatMap { try windows.threadGuarded.getOrRegisterAxWindow(windowId: $0.windowId, $0.ax.cast, pid, job) }?
                 .windowId
         }
         guard let nativeWindowId else { return nil }
@@ -360,7 +365,9 @@ final class MacApp: AbstractApp {
     ) async throws -> [MacApp: ResOrTimeout<[OpaqueWindowId: WindowLifeStatus]>] {
         for app in MacApp.allAppsMap.values { // gc dead apps
             try checkCancellation(.cancellable)
-            if app.nsApp.isTerminated {
+            // Frame animation patch: an app registered under a process id of its own (see getOrRegister) is gone once
+            // that process is, whatever its running-apps entry says.
+            if app.nsApp.isTerminated || app.pid != app.nsApp.processIdentifier && kill(app.pid, 0) != 0 && errno == ESRCH {
                 await app.destroy()
             }
         }
@@ -410,7 +417,7 @@ final class MacApp: AbstractApp {
         }
         guard let thread else { return .succ([:]) }
         let refreshed = try await thread
-            .runInLoop(.cancellable) { [nsApp, windows, axApp, bgTabsScheduledForPrune] (job) -> ResOrTimeout<([UInt32: WindowLifeStatus], [UInt32: AxNativeTabGroupFingerprint])> in
+            .runInLoop(.cancellable) { [nsApp, pid, windows, axApp, bgTabsScheduledForPrune] (job) -> ResOrTimeout<([UInt32: WindowLifeStatus], [UInt32: AxNativeTabGroupFingerprint])> in
                 let axWindows: [WindowIdAndAxUiElement]
                 var didListAxWindows = false // frame animation patch: ghost window check below needs a real list
                 switch axApp.threadGuarded.getIndividual(Ax.windowsAttr) {
@@ -434,7 +441,7 @@ final class MacApp: AbstractApp {
                 var aliveWindowIds: Set<UInt32> = []
                 for (id, window) in axWindows {
                     try job.checkCancellation()
-                    try aliveOrInvisible.getOrRegisterAxWindow(windowId: id, window, nsApp, job)
+                    try aliveOrInvisible.getOrRegisterAxWindow(windowId: id, window, pid, job)
                     aliveWindowIds.insert(id)
                 }
 
@@ -826,7 +833,7 @@ private final class AxWindow {
         self.axSubscriptions = axSubscriptions
     }
 
-    static func new(windowId: UInt32, _ ax: AXUIElement, _ nsApp: NSRunningApplication, _ job: RunLoopJob) throws -> AxWindow? {
+    static func new(windowId: UInt32, _ ax: AXUIElement, _ pid: pid_t, _ job: RunLoopJob) throws -> AxWindow? {
         let (subrole, closeButton, fullscreenButton, minimizeButton) = ax.getMultiple(
             Ax.subroleAttr,
             Ax.closeButtonAttr,
@@ -849,7 +856,7 @@ private final class AxWindow {
             (movedObs, [kAXMovedNotification]),
             (resizedObs, [kAXResizedNotification]),
         ]
-        let subscriptions = try unsafe AxSubscription.bulkSubscribe(nsApp, ax, job, handlers)
+        let subscriptions = try unsafe AxSubscription.bulkSubscribe(pid, ax, job, handlers)
         if subscriptions.isEmpty { return nil }
         return AxWindow(windowId: windowId, ax, fingerprint, subscriptions)
     }
@@ -859,7 +866,7 @@ extension [UInt32: AxWindow] {
     @discardableResult fileprivate mutating func getOrRegisterAxWindow(
         windowId id: UInt32,
         _ axWindow: AXUIElement,
-        _ nsApp: NSRunningApplication,
+        _ pid: pid_t,
         _ job: RunLoopJob,
     ) throws -> AxWindow? {
         if let existing = self[id] { return existing }
@@ -867,13 +874,40 @@ extension [UInt32: AxWindow] {
         // It helps with apps that allow dragging their tabs out to create new windows
         if isLeftMouseButtonDown { return nil }
 
-        if let window = try AxWindow.new(windowId: id, axWindow, nsApp, job) {
+        if let window = try AxWindow.new(windowId: id, axWindow, pid, job) {
             self[id] = window
             return window
         } else {
             return nil
         }
     }
+}
+
+// Frame animation patch: the last process found for each executable, so the full process scan below only runs again
+// once that process has gone. The scan would otherwise run on every refresh for as long as the app stays open.
+@MainActor private var realPidByExecutable: [String: pid_t] = [:]
+
+/// The process id for a running-apps entry whose own id is -1 (see getOrRegister): that of the process running the
+/// entry's executable. Nil if there is none, or more than one and so no telling which.
+@MainActor private func realPid(of nsApp: NSRunningApplication) -> pid_t? {
+    guard let executable = nsApp.executableURL?.resolvingSymlinksInPath().path else { return nil }
+    if let pid = realPidByExecutable[executable], executablePath(of: pid) == executable { return pid }
+    realPidByExecutable[executable] = nil
+    let count = proc_listallpids(nil, 0)
+    guard count > 0 else { return nil }
+    var pids = [pid_t](repeating: 0, count: Int(count) + 64) // room for processes started in between
+    let filled = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
+    let matches = pids.prefix(max(0, Int(filled))).filter { $0 > 0 && executablePath(of: $0) == executable }
+    guard matches.count == 1, let pid = matches.first else { return nil }
+    realPidByExecutable[executable] = pid
+    logAnimated("\(nsApp.localizedName ?? "?") is listed without a process id; using pid=\(pid)")
+    return pid
+}
+
+private func executablePath(of pid: pid_t) -> String? {
+    var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+    guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+    return URL(fileURLWithPath: String(cString: buffer)).resolvingSymlinksInPath().path
 }
 
 private func getAxRect(window: AXUIElement) -> Rect? {
