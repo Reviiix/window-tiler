@@ -6,11 +6,18 @@ import Common
 // them (by position, left to right): "2", or "1·3" for an app with windows on two. An app with no window showing (all
 // minimised, hidden, or none open) gets no badge. macOS doesn't let one app badge another's Dock icon, so the badges
 // are little windows of Window Tiler's own, laid over the Dock where its accessibility tree says each icon is.
+// Two copies of one app (two Unity editors) each have an icon, and each gets its own copy's screens. The Dock doesn't
+// say which copy an icon is, but it gives a later copy its icon after the earlier one's, so the app's icons are
+// matched to its copies in the order they started.
 
-/// Dock icons by app, as the Dock last reported them: the app's bundle and the icon's frame (from the top left).
-private struct DockIcon: Sendable { let appUrl: URL; let frame: CGRect }
+/// Dock icons by app, as the Dock last reported them: the app's bundle, the icon's frame (from the top left), and
+/// whether the app is running (an app kept in the Dock has an icon when it isn't).
+private struct DockIcon: Sendable { let appUrl: URL; let frame: CGRect; let isRunning: Bool }
 
-@MainActor private var badgeWindows: [URL: NSWindow] = [:]
+/// Which badge: the app, and which of its icons (0 for the first, 1 for a second copy's).
+private struct BadgeKey: Hashable { let appUrl: URL; let copy: Int }
+
+@MainActor private var badgeWindows: [BadgeKey: NSWindow] = [:]
 @MainActor private var badgeUpdateTask: Task<(), any Error>? = nil
 @MainActor private var badgeTimer: Timer? = nil
 
@@ -52,30 +59,58 @@ private func updateDockBadges(_ icons: [DockIcon]?) {
         removeAllBadges()
         return
     }
-    // The screens each app has a window showing on.
-    var screens: [URL: Set<Int>] = [:]
+    // The screens each running copy of an app has a window showing on.
+    var screens: [pid_t: Set<Int>] = [:]
     for window in MacWindow.allWindows where window.lifeStatus == .alive {
         switch window.windowParentCases {
             case .tilingContainer, .floatingWindowsContainer: break
             default: continue // minimised, hidden, in macOS full screen, or a popup
         }
         guard !window.isHiddenInCorner,
-              let url = window.macApp.nsApp.bundleURL?.standardizedFileURL,
               let workspace = window.nodeWorkspace, workspace.isVisible,
               let number = workspace.workspaceMonitorInfo.monitorId_oneBased
         else { continue }
-        screens[url, default: []].insert(number)
+        screens[window.macApp.pid, default: []].insert(number)
     }
-    var shown: Set<URL> = []
-    for icon in icons {
-        guard let numbers = screens[icon.appUrl], !numbers.isEmpty else { continue }
-        shown.insert(icon.appUrl)
-        showBadge(numbers.sorted().map(String.init).joined(separator: "·"), for: icon)
+    var shown: Set<BadgeKey> = []
+    for (url, appIcons) in Dictionary(grouping: icons.filter(\.isRunning), by: \.appUrl) {
+        let copies = runningCopies(of: url)
+        for (index, icon) in appIcons.enumerated() {
+            // Matched in order when there's an icon for every copy; when not (the Dock catching up with an app that
+            // has just started or quit), every icon shows all the copies' screens until the next look.
+            let pids = copies.count == appIcons.count ? [copies[index]] : copies
+            let numbers = pids.reduce(into: Set<Int>()) { $0.formUnion(screens[$1] ?? []) }
+            guard !numbers.isEmpty else { continue }
+            let key = BadgeKey(appUrl: url, copy: index)
+            shown.insert(key)
+            showBadge(numbers.sorted().map(String.init).joined(separator: "·"), for: icon, key)
+        }
     }
-    for (url, badge) in badgeWindows where !shown.contains(url) {
+    for (key, badge) in badgeWindows where !shown.contains(key) {
         badge.orderOut(nil)
-        badgeWindows[url] = nil
+        badgeWindows[key] = nil
     }
+}
+
+/// The running copies of the app at `url` that have a Dock icon, the earliest started first. (A Unity editor's import
+/// workers are copies of Unity too, but in the background, with no icon.)
+@MainActor
+private func runningCopies(of url: URL) -> [pid_t] {
+    NSWorkspace.shared.runningApplications
+        .filter { $0.activationPolicy == .regular && ($0.bundleURL ?? $0.executableURL)?.standardizedFileURL == url }
+        .map { copy in (pid: MacApp.allAppsMap.values.first { $0.nsApp == copy }?.pid ?? copy.processIdentifier, start: startTime(of: copy)) }
+        .sorted { $0.start < $1.start }
+        .map(\.pid)
+}
+
+/// When a process started. NSRunningApplication's launch date is missing for an app started by another (Unity
+/// Hub starts the editors), so it's asked of the kernel.
+private func startTime(of app: NSRunningApplication) -> TimeInterval {
+    if let date = app.launchDate { return date.timeIntervalSince1970 }
+    var info = proc_bsdinfo()
+    let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+    guard proc_pidinfo(app.processIdentifier, PROC_PIDTBSDINFO, 0, &info, size) == size else { return .infinity }
+    return TimeInterval(info.pbi_start_tvsec) + TimeInterval(info.pbi_start_tvusec) / 1_000_000
 }
 
 @MainActor
@@ -87,7 +122,7 @@ private func removeAllBadges() {
 private let badgeHeight: CGFloat = 17
 
 @MainActor
-private func showBadge(_ text: String, for icon: DockIcon) {
+private func showBadge(_ text: String, for icon: DockIcon, _ key: BadgeKey) {
     guard let mainScreenHeight = NSScreen.screens.first?.frame.height else { return }
     let font = NSFont.systemFont(ofSize: 11, weight: .bold)
     let textWidth = (text as NSString).size(withAttributes: [.font: font]).width
@@ -95,8 +130,8 @@ private func showBadge(_ text: String, for icon: DockIcon) {
     // Over the icon's top left corner (an app's own badge, like unread mail, is at the top right).
     let topLeft = CGPoint(x: icon.frame.minX - 1, y: icon.frame.minY + 3)
     let frame = NSRect(x: topLeft.x, y: mainScreenHeight - topLeft.y - badgeHeight, width: width, height: badgeHeight)
-    let badge = badgeWindows[icon.appUrl] ?? makeBadgeWindow()
-    badgeWindows[icon.appUrl] = badge
+    let badge = badgeWindows[key] ?? makeBadgeWindow()
+    badgeWindows[key] = badge
     if let view = badge.contentView as? BadgeView, view.text != text {
         view.text = text
         view.needsDisplay = true
@@ -159,7 +194,8 @@ private func readDockIcons() -> [DockIcon]? {
             var position = CGPoint.zero, size = CGSize.zero
             AXValueGetValue(positionValue as! AXValue, .cgPoint, &position)
             AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
-            icons.append(DockIcon(appUrl: url.standardizedFileURL, frame: CGRect(origin: position, size: size)))
+            let isRunning = attribute(item, "AXIsApplicationRunning") as? Bool ?? true
+            icons.append(DockIcon(appUrl: url.standardizedFileURL, frame: CGRect(origin: position, size: size), isRunning: isRunning))
         }
     }
     return icons
