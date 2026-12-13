@@ -1668,16 +1668,21 @@ final class FrameAnimator {
                     if delays.count <= (shrinksFirst ? 4 : 2) {
                         self.smallSizeFixes[id] = target
                         logAnimated("look window=\(id) size a little out: \(actual) asked again for \(target)\(shrinksFirst ? ", smaller first" : "")")
+                        var didNothing = false
                         if shrinksFirst {
                             AnimatingWindowRegistry.shared.markFinished(pid: self.pid, id: id)
                             window.set(Ax.sizeAttr, CGSize(width: isTooWide ? max(100, target.width - 60) : actual.width,
                                                            height: isTooTall ? max(100, target.height - 60) : actual.height))
+                            // (An app answers with the size it has taken straight after a write.) Read before the
+                            // tile's frame is asked for again: a window snapping to a text grid rounds that back up to
+                            // the size it had, and was taken for one that can't shrink (Terminal, 5 points too tall
+                            // at full height, then counted as needing the whole screen's height).
+                            if let after = getAxRect(window: window) {
+                                didNothing = abs(after.width - actual.width) <= 1 && abs(after.height - actual.height) <= 1
+                            }
                         }
                         self.jump(window, target, id: id)
-                        // (An app answers with the size it has taken straight after a write.)
-                        if shrinksFirst, let after = getAxRect(window: window),
-                           abs(after.width - actual.width) <= 1, abs(after.height - actual.height) <= 1
-                        {
+                        if didNothing {
                             self.windowsShrinkingFirstDidNothingFor.insert(id)
                             // Asked for a clearly smaller size and didn't budge: that's as small as its app lets it go
                             // (Fork won't go below 752 wide, 16 more than half the laptop). The layout is told, as for
