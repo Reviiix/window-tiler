@@ -10,7 +10,7 @@ quit if the tool launched it.
 ## Build
 
     cd animated/tools && mkdir -p bin
-    for t in testapp wins trackall drag click dockicon follow unmin badges; do swiftc -O $t.swift -o bin/$t; done
+    for t in testapp wins trackall drag click dockicon follow unmin badges closebutton; do swiftc -O $t.swift -o bin/$t; done
 
 `bin/` and `runs/` are not in git.
 
@@ -25,6 +25,7 @@ quit if the tool launched it.
 | `click x y [count] [cmd]` / `click key <keycode>` | A click (a double-click with count 2, a command-click with cmd) or a key press. |
 | `dockicon <app name>` | Where that app's Dock icon is (one line per icon for an app open twice). |
 | `badges` | Window Tiler's Dock badges: where each is and how wide (a badge for two screens is wider). |
+| `closebutton <window id>` | Where that window's red button is. |
 | `unmin <window id>...` | Un-minimises those windows, whoever's they are: for tests that minimise windows they didn't open. |
 | `analyze.py <trace> <window id>` | Steps, gaps between steps and direction changes for one window in a `trackall` trace. |
 | `matrix.py --seed N --steps N` | A random walk of opens, closes, moves, swaps, drags, minimises, tabs and full screens on test windows of every kind. After each action it checks every screen is in one of the 1 to 4 window shapes and that nothing jumped, wobbled or was slow to settle. Results in `runs/<stamp>-seedN/log.txt`. `--only a,b` limits the actions. |
@@ -45,6 +46,7 @@ quit if the tool launched it.
 | `closetab.sh [monitor] [same\|other] [tabs] [rounds]` | Closes the front tab of a group one at a time: the tab that comes forward should be the group's size from its first frame. |
 | `tabmin.sh [monitor] [tabs]` | Minimises and restores a tab group beside a plain window: the group should come back to its slot on the same screen, its background tabs never get tiles, and nothing else move. |
 | `sameframe.sh [monitor]` | A second window opened exactly on top of the first, as a JetBrains IDE opens a second project: each should get a tile of its own, with no hand-overs between them. |
+| `closequit.sh [monitor]` | The red button: closing one of two windows leaves the app open, the last one (or one that only hides, as Slack's does) quits it, and one beside a minimised window doesn't. |
 | `report.sh [--titles] [lines]` | Everything a bug report needs (versions, screens, windows, config, the end of the debug log) as Markdown, for the bug report form: `report.sh \| pbcopy`. |
 | `dragacross.sh [monitor] [ms] [extra]` | Drags a window slowly across its screen and prints any point where it falls behind the pointer (`follow` samples both). |
 
