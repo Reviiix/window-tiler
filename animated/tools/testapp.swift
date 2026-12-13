@@ -6,8 +6,16 @@
 //                         that much later (an app that's slow to get to its messages). tabs: joins the app's tab group.
 //   close|min|unmin|fs|front <cgId>      close, minimise, un-minimise, toggle native full screen, bring to front
 //   tab <cgId>                           open a new window as a tab of that one -> logs "open <newId>"
+//   bubble <cgId> [count=5] [ms=500]     a link-preview bubble like a browser's (a 242x22 borderless window that says it's
+//                                        a help tag) shown at the bottom left of that window count times, ms each
 //   hide | unhide | quit
 import AppKit
+/// A borderless window that tells accessibility it's a help tag, as a browser's link-preview bubble does.
+final class HelpTagWindow: NSWindow {
+    override func accessibilityRole() -> NSAccessibility.Role? { .helpTag }
+    override func accessibilitySubrole() -> NSAccessibility.Subrole? { .unknown }
+}
+var bubbleWindow: NSWindow? = nil
 let cmdPath = CommandLine.arguments[1], logPath = CommandLine.arguments[2]
 FileManager.default.createFile(atPath: cmdPath, contents: nil); FileManager.default.createFile(atPath: logPath, contents: nil)
 func log(_ s: String) { let h = FileHandle(forWritingAtPath: logPath)!; h.seekToEndOfFile(); h.write((s + "\n").data(using: .utf8)!); h.closeFile() }
@@ -89,6 +97,19 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 case "unmin": find(p)?.deminiaturize(nil); log("did unmin")
                 case "fs": find(p)?.toggleFullScreen(nil); log("did fs")
                 case "front": find(p)?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); log("did front")
+                case "bubble":
+                    if let host = find(p) {
+                        let parts = line.split(separator: " ").map(String.init)
+                        let count = parts.count > 2 ? Int(parts[2]) ?? 5 : 5, ms = parts.count > 3 ? Int(parts[3]) ?? 500 : 500
+                        let bubble = bubbleWindow ?? HelpTagWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+                        bubbleWindow = bubble; bubble.isReleasedWhenClosed = false; bubble.backgroundColor = .darkGray
+                        bubble.setFrame(NSRect(x: host.frame.minX + 4, y: host.frame.minY + 4, width: 242, height: 22), display: true)
+                        log("bubble \(bubble.windowNumber)")
+                        for i in 0..<count {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(i * ms * 2)) { bubble.orderFront(nil) }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(i * ms * 2 + ms)) { bubble.orderOut(nil) }
+                        }
+                    }
                 case "hide": NSApp.hide(nil); log("did hide")
                 case "unhide": NSApp.unhide(nil); NSApp.activate(ignoringOtherApps: true); log("did unhide")
                 case "quit": NSApp.terminate(nil)

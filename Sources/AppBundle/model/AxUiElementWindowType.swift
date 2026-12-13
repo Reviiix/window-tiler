@@ -130,6 +130,12 @@ extension AxUiElementMock {
         _ activationPolicy: NSApplication.ActivationPolicy,
         _ windowLevel: MacOsWindowLevel?,
     ) -> ResOrTimeout<Bool> {
+        // Frame animation patch: a help tag is a tooltip, such as a browser's link-preview bubble (a borderless
+        // window at the normal level, shown and hidden as the pointer passes over links). Tiled, it took half the
+        // screen from the browser every time a link was hovered.
+        if case .succ(let role) = getIndividual(Ax.roleAttr).asResOrTimeout, role == "AXHelpTag" {
+            return .succ(false)
+        }
         if windowLevel != .normalWindow &&
             // todo: Slowly roll out windowLevel for applications for which we have the appropriate dumps
             (id == .slack || id == .chrome || id?.isFirefox == true || id == .braveBrowser || id == .screenstudio || id == .cleanshotx || id == .iterm2 || id == .outlook || id == .codex || id == .wisprFlow || id == .finder)
