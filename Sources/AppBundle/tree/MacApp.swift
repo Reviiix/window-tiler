@@ -14,6 +14,9 @@ final class MacApp: AbstractApp {
     private let windows: ThreadGuardedValue<[UInt32: AxWindow]> = .init([:])
     private let frameAnimator: ThreadGuardedValue<FrameAnimator> = .init(FrameAnimator()) // frame animation patch
     @MainActor private var demotedTabs: [OpaqueWindowId: CFAbsoluteTime] = [:] // frame animation patch
+    /// Frame animation patch: windows that were taken for a tab sent to the back, but were still listed by their app a
+    /// second later, so are windows of their own (see applyWindowStatuses).
+    @MainActor private var windowsNotTabs: Set<OpaqueWindowId> = []
     private var windowsCount = 0
     var lastFocusedNativeWindowOpaqueId: OpaqueWindowId? = nil
     private var thread: Thread?
@@ -546,6 +549,15 @@ final class MacApp: AbstractApp {
     @MainActor func applyWindowStatuses(_ newStatuses: [OpaqueWindowId: WindowLifeStatus]) async throws {
         var statuses = newStatuses
         let now = CFAbsoluteTimeGetCurrent()
+        // A window still listed a second after it was taken for a tab sent to the back is a window of its own. It isn't
+        // taken for a tab by its frame again: a JetBrains IDE opens a second project's window exactly on top of the
+        // first, and the two otherwise handed one tile back and forth every second for good, focus going with it,
+        // so nothing could be typed in either.
+        for (windowId, since) in demotedTabs where now - since >= 1.0 && statuses[windowId] == .alive {
+            if windowsNotTabs.insert(windowId).inserted { logAnimated("window=\(windowId) is still listed a second after going to the back: not a tab") }
+        }
+        // (One that really goes to the back of a tab group later can be a tab again.)
+        windowsNotTabs = windowsNotTabs.filter { newStatuses[$0] == .alive }
         demotedTabs = demotedTabs.filter { now - $0.value < 1.0 && statuses[$0.key] == .alive }
         for windowId in demotedTabs.keys { statuses[windowId] = .invisible }
         if !demotedTabs.isEmpty { scheduleRefreshForDemotedTabs() }
@@ -645,7 +657,9 @@ final class MacApp: AbstractApp {
             }
             for window in arrived {
                 let rect = try await window.getAxRect(.cancellable)
-                if let rect, let index = tiledFrames.firstIndex(where: { $0.window != window && $0.frames.contains { $0.isSameTabGroupFrame(as: rect) } }) {
+                if let rect, !windowsNotTabs.contains(window.windowId),
+                   let index = tiledFrames.firstIndex(where: { $0.window != window && $0.frames.contains { $0.isSameTabGroupFrame(as: rect) } })
+                {
                     let replaced = tiledFrames.remove(at: index).window
                     wentToBack.removeAll { $0 == replaced }
                     takeTile(of: replaced, for: window, now)
