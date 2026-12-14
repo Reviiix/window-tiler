@@ -327,13 +327,14 @@ private func processArguments(_ pid: pid_t) -> [String]? {
 @MainActor
 private func showLetterBadge(_ letter: DockLetter, for icon: DockIcon, _ key: BadgeKey) {
     guard let mainScreenHeight = NSScreen.screens.first?.frame.height else { return }
-    // At the icon's bottom right, where a Brave profile app has its letter, clear of the screen numbers at the top
-    // left and an app's own badge at the top right.
-    // The Dock's item is taller than its icon (room for the running dot below): sized and placed by the icon's square,
-    // as measured off a Brave profile icon beside it.
+    // Tucked into the icon's bottom-right corner, where a Brave profile app has its letter, clear of the screen
+    // numbers at the top left and an app's own badge at the top right.
+    // The Dock item's square is the icon's whole 1024 grid, so these are badge-icon.swift's numbers on that grid
+    // (centre 227.7 right of and below the middle, 356.6 across). The item is a little taller than its icon (room
+    // for the running dot below), which puts the icon's middle about 1% of the square below the item's.
     let square = min(icon.frame.width, icon.frame.height)
-    let size = (square * 0.34).rounded()
-    let centre = CGPoint(x: icon.frame.midX + square * 0.115, y: icon.frame.midY + square * 0.135)
+    let size = (square * 0.348).rounded()
+    let centre = CGPoint(x: icon.frame.midX + square * 0.222, y: icon.frame.midY + square * 0.232)
     let topLeft = CGPoint(x: (centre.x - size / 2).rounded(), y: (centre.y - size / 2).rounded())
     let frame = NSRect(x: topLeft.x, y: mainScreenHeight - topLeft.y - size, width: size, height: size)
     let badge = letterBadgeWindows[key] ?? makeBadgeWindow(LetterBadgeView(frame: .zero))
@@ -351,7 +352,7 @@ private func showLetterBadge(_ letter: DockLetter, for icon: DockIcon, _ key: Ba
     var letter: DockLetter? = nil
     override func draw(_ dirtyRect: NSRect) {
         guard let letter else { return }
-        let ring = bounds.width * 0.045
+        let ring = bounds.width * 0.043
         NSColor.white.setFill()
         NSBezierPath(ovalIn: bounds).fill()
         letter.colour.setFill()
