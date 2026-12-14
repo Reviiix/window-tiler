@@ -82,12 +82,23 @@ private func updateDockBadges(_ icons: [DockIcon]?) {
         screens[window.macApp.pid, default: []].insert(number)
     }
     var shown: Set<BadgeKey> = []
+    var shownLetters: Set<BadgeKey> = []
+    var livePids: Set<pid_t> = []
+    let letterSettings = dockLetterSettings()
     for (url, appIcons) in Dictionary(grouping: icons.filter(\.isRunning), by: \.appUrl) {
         let copies = runningCopies(of: url)
+        livePids.formUnion(copies)
         for (index, icon) in appIcons.enumerated() {
             // Matched in order when there's an icon for every copy; when not (the Dock catching up with an app that
             // has just started or quit), every icon shows all the copies' screens until the next look.
             let pids = copies.count == appIcons.count ? [copies[index]] : copies
+            // A letter, for as long as the copy runs, windows or not. Unmatched, only one all the copies share.
+            let letters = Set(pids.map { dockLetter(of: url, pid: $0, letterSettings) })
+            if letters.count == 1, let letter = letters.first ?? nil {
+                let key = BadgeKey(appUrl: url, copy: index)
+                shownLetters.insert(key)
+                showLetterBadge(letter, for: icon, key)
+            }
             let showing = pids.reduce(into: Set<Int>()) { $0.formUnion(screens[$1] ?? []) }
             let minimized = pids.reduce(into: Set<Int>()) { $0.formUnion(minimizedScreens[$1] ?? []) }.subtracting(showing)
             guard !showing.isEmpty || !minimized.isEmpty else { continue }
@@ -101,6 +112,11 @@ private func updateDockBadges(_ icons: [DockIcon]?) {
         badge.orderOut(nil)
         badgeWindows[key] = nil
     }
+    for (key, badge) in letterBadgeWindows where !shownLetters.contains(key) {
+        badge.orderOut(nil)
+        letterBadgeWindows[key] = nil
+    }
+    dataFolders = dataFolders.filter { livePids.contains($0.key) }
 }
 
 /// The running copies of the app at `url` that have a Dock icon, the earliest started first. (A Unity editor's import
@@ -128,6 +144,8 @@ private func startTime(of app: NSRunningApplication) -> TimeInterval {
 private func removeAllBadges() {
     for badge in badgeWindows.values { badge.orderOut(nil) }
     badgeWindows = [:]
+    for badge in letterBadgeWindows.values { badge.orderOut(nil) }
+    letterBadgeWindows = [:]
 }
 
 private let badgeHeight: CGFloat = 17
@@ -145,7 +163,7 @@ private func showBadge(_ numbers: [BadgeNumber], for icon: DockIcon, _ key: Badg
     // Over the icon's top left corner (an app's own badge, like unread mail, is at the top right).
     let topLeft = CGPoint(x: icon.frame.minX - 1, y: icon.frame.minY + 3)
     let frame = NSRect(x: topLeft.x, y: mainScreenHeight - topLeft.y - badgeHeight, width: width, height: badgeHeight)
-    let badge = badgeWindows[key] ?? makeBadgeWindow()
+    let badge = badgeWindows[key] ?? makeBadgeWindow(BadgeView(frame: .zero))
     badgeWindows[key] = badge
     if let view = badge.contentView as? BadgeView, view.numbers != numbers {
         view.numbers = numbers
@@ -159,7 +177,7 @@ private func showBadge(_ numbers: [BadgeNumber], for icon: DockIcon, _ key: Badg
 }
 
 @MainActor
-private func makeBadgeWindow() -> NSWindow {
+private func makeBadgeWindow(_ view: NSView) -> NSWindow {
     let window = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.isOpaque = false
@@ -168,7 +186,7 @@ private func makeBadgeWindow() -> NSWindow {
     window.ignoresMouseEvents = true
     window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) + 1)
     window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .transient]
-    window.contentView = BadgeView(frame: .zero)
+    window.contentView = view
     return window
 }
 
@@ -229,4 +247,115 @@ private func readDockIcons() -> [DockIcon]? {
         }
     }
     return icons
+}
+
+// ---------- Frame animation patch: letters on the Dock icons ----------
+// Copies of one app running for different accounts (Claude, once as it is and once with a --user-data-dir of its
+// own) have identical Dock icons. A letter at an icon's bottom right, drawn like a Brave profile app's, says which is
+// which. Letters are set per app by name, and by name and data folder for a copy started with --user-data-dir:
+//   defaults write local.window-tiler DockIconLetters -dict Claude "R 7C3AED" "Claude:Claude-Indiespring" "I 16A34A"
+// Each value is a letter, then optionally a colour (RRGGBB) after a space. An app with no entry gets no letter.
+
+/// A letter for an icon, and the colour of the circle behind it.
+private struct DockLetter: Hashable { let text: String; let colour: NSColor }
+
+@MainActor private var letterBadgeWindows: [BadgeKey: NSWindow] = [:]
+/// Each running copy's data folder ("" for none), read once from its arguments: they don't change while it runs.
+@MainActor private var dataFolders: [pid_t: String] = [:]
+private let defaultLetterColour: UInt32 = 0x3B82F6
+
+private func dockLetterSettings() -> [String: String] {
+    (UserDefaults.standard.dictionary(forKey: "DockIconLetters") ?? [:]).compactMapValues { $0 as? String }
+}
+
+@MainActor
+private func dockLetter(of appUrl: URL, pid: pid_t, _ settings: [String: String]) -> DockLetter? {
+    if settings.isEmpty { return nil }
+    let name = appUrl.deletingPathExtension().lastPathComponent
+    let folder = dataFolders[pid] ?? {
+        let folder = dataFolder(of: pid)
+        dataFolders[pid] = folder
+        return folder
+    }()
+    guard let value = settings[folder.isEmpty ? name : "\(name):\(folder)"] else { return nil }
+    let parts = value.split(separator: " ", omittingEmptySubsequences: true)
+    guard let letter = parts.first else { return nil }
+    let hex = parts.dropFirst().first.flatMap { UInt32($0.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) }
+        ?? defaultLetterColour
+    let colour = NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                         blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+    return DockLetter(text: String(letter), colour: colour)
+}
+
+/// The last folder of the --user-data-dir a process was started with, or "" if none.
+private func dataFolder(of pid: pid_t) -> String {
+    let args = processArguments(pid) ?? []
+    for (index, arg) in args.enumerated() {
+        var path: String? = nil
+        if arg.hasPrefix("--user-data-dir=") {
+            path = String(arg.dropFirst("--user-data-dir=".count))
+        } else if arg == "--user-data-dir", index + 1 < args.count {
+            path = args[index + 1]
+        }
+        if let path, !path.isEmpty { return URL(fileURLWithPath: path).standardizedFileURL.lastPathComponent }
+    }
+    return ""
+}
+
+/// A process's arguments, as the kernel keeps them (argv[0] first). nil if it won't say (another user's process).
+private func processArguments(_ pid: pid_t) -> [String]? {
+    var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+    var size = 0
+    guard unsafe sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 4 else { return nil }
+    var buffer = [UInt8](repeating: 0, count: size)
+    guard unsafe sysctl(&mib, 3, &buffer, &size, nil, 0) == 0, size > 4 else { return nil }
+    // The argument count, the executable's path, padding, then the arguments, each ending in a zero byte.
+    let argc = Int(Int32(buffer[0]) | Int32(buffer[1]) << 8 | Int32(buffer[2]) << 16 | Int32(buffer[3]) << 24)
+    var index = 4
+    while index < size, buffer[index] != 0 { index += 1 }
+    while index < size, buffer[index] == 0 { index += 1 }
+    var args: [String] = []
+    while args.count < argc, index < size {
+        let start = index
+        while index < size, buffer[index] != 0 { index += 1 }
+        args.append(String(decoding: buffer[start ..< index], as: UTF8.self))
+        index += 1
+    }
+    return args
+}
+
+@MainActor
+private func showLetterBadge(_ letter: DockLetter, for icon: DockIcon, _ key: BadgeKey) {
+    guard let mainScreenHeight = NSScreen.screens.first?.frame.height else { return }
+    // At the icon's bottom right, where a Brave profile app has its letter, clear of the screen numbers at the top
+    // left and an app's own badge at the top right.
+    let size = (min(icon.frame.width, icon.frame.height) * 0.42).rounded()
+    let inset = (icon.frame.width * 0.06).rounded()
+    let topLeft = CGPoint(x: icon.frame.maxX - inset - size, y: icon.frame.maxY - inset - size)
+    let frame = NSRect(x: topLeft.x, y: mainScreenHeight - topLeft.y - size, width: size, height: size)
+    let badge = letterBadgeWindows[key] ?? makeBadgeWindow(LetterBadgeView(frame: .zero))
+    letterBadgeWindows[key] = badge
+    if let view = badge.contentView as? LetterBadgeView, view.letter != letter {
+        view.letter = letter
+        view.needsDisplay = true
+    }
+    if badge.frame != frame { badge.setFrame(frame, display: true) }
+    if !badge.isVisible { badge.orderFrontRegardless() }
+}
+
+/// A coloured circle in a white ring, with the letter in heavy white: badge-icon.swift's profile badge.
+@MainActor private final class LetterBadgeView: NSView {
+    var letter: DockLetter? = nil
+    override func draw(_ dirtyRect: NSRect) {
+        guard let letter else { return }
+        let ring = bounds.width * 0.045
+        NSColor.white.setFill()
+        NSBezierPath(ovalIn: bounds).fill()
+        letter.colour.setFill()
+        NSBezierPath(ovalIn: bounds.insetBy(dx: ring, dy: ring)).fill()
+        let font = NSFont.systemFont(ofSize: (bounds.width - 2 * ring) * 0.58, weight: .heavy)
+        let text = NSAttributedString(string: letter.text, attributes: [.font: font, .foregroundColor: NSColor.white])
+        let size = text.size()
+        text.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
+    }
 }
