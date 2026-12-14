@@ -76,14 +76,18 @@ func slideWithResizeStandIn(_ macApp: MacApp, _ windowId: OpaqueWindowId, native
     guard Thread.isMainThread else { return false }
     nonisolated(unsafe) let macApp = macApp // on the main thread, where it's used throughout
     return MainActor.assumeIsolated {
-        let isNewTarget = lastTargets.updateValue(target, forKey: windowId)?.isNearly(target) != true
-        return unsafe slideWithStandIn(macApp, windowId, nativeId: nativeId, to: target, duration: duration, isNewSlide: isPlainSlide && isNewTarget)
+        // Only a window leaving a tile it was given: a new one (its first tile) is still opening, half drawn, and
+        // ignores frames written to it for a moment, so its picture was a grey box and the window itself stayed put.
+        let previous = lastTargets.updateValue(target, forKey: windowId)
+        let isNewTarget = previous.map { !$0.isNearly(target) } ?? false
+        return unsafe slideWithStandIn(macApp, windowId, nativeId: nativeId, to: target, duration: duration,
+                                       isNewSlide: isPlainSlide && isNewTarget, leaving: previous)
     }
 }
 
 @MainActor
 private func slideWithStandIn(_ macApp: MacApp, _ windowId: OpaqueWindowId, nativeId: UInt32, to target: Rect, duration: CFTimeInterval,
-                              isNewSlide: Bool) -> Bool
+                              isNewSlide: Bool, leaving previous: Rect?) -> Bool
 {
     if let standIn = resizeStandIns[windowId] {
         // Window Tiler re-applies the layout often; the same target keeps the running slide going.
@@ -115,6 +119,9 @@ private func slideWithStandIn(_ macApp: MacApp, _ windowId: OpaqueWindowId, nati
           isNewSlide,
           NSWorkspace.shared.frontmostApplication?.bundleIdentifier != lockScreenAppBundleId,
           let from = windowServerRect(nativeId),
+          // And one that's in that tile: a window that wouldn't take it (Brave won't go narrower than 846) lands at
+          // its own size again, and the picture faded into a window of another size, showing both.
+          let previous, from.isRoughly(previous),
           abs(from.width - target.width) >= 1 || abs(from.height - target.height) >= 1,
           let display = displayOf(target), displayOf(from) == display,
           from.isMostly(inside: CGDisplayBounds(display)), target.isMostly(inside: CGDisplayBounds(display)),
@@ -265,7 +272,9 @@ private func waitForLanding(_ standIn: ResizeStandIn, since landedAt: CFTimeInte
     if isDone {
         resizeStandIns[standIn.windowId] = nil
         logAnimated("stand-in window=\(standIn.nativeId) done after \(Int((now - landedAt) * 1000)) ms: shown \(shown.map { "\($0)" } ?? "gone"), tile \(target)")
-        fadeOut(standIn)
+        // Fading a picture into a window of another size (one that didn't take its tile) shows both at once: it goes
+        // in one step instead.
+        if hasSize { fadeOut(standIn) } else { remove(standIn) }
         return
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.004) {
@@ -416,6 +425,12 @@ private func captureWindowImage(_ id: UInt32) -> CGImage? {
 }
 
 private extension Rect {
+    /// Where a tile put it: in place, and about its size (Terminal rounds its size to whole lines and columns).
+    func isRoughly(_ tile: Rect) -> Bool {
+        abs(topLeftX - tile.topLeftX) <= 8 && abs(topLeftY - tile.topLeftY) <= 8 &&
+            abs(width - tile.width) <= 24 && abs(height - tile.height) <= 24
+    }
+
     func isNearly(_ other: Rect) -> Bool {
         abs(topLeftX - other.topLeftX) < 1 && abs(topLeftY - other.topLeftY) < 1 &&
             abs(width - other.width) < 1 && abs(height - other.height) < 1
