@@ -329,13 +329,15 @@ private func showLetterBadge(_ letter: DockLetter, for icon: DockIcon, _ key: Ba
     guard let mainScreenHeight = NSScreen.screens.first?.frame.height else { return }
     // Tucked into the icon's bottom-right corner, where a Brave profile app has its letter, clear of the screen
     // numbers at the top left and an app's own badge at the top right.
-    // The Dock item's square is the icon's whole 1024 grid, so these are badge-icon.swift's numbers on that grid
-    // (centre 227.7 right of and below the middle, 356.6 across). The item is a little taller than its icon (room
-    // for the running dot below), which puts the icon's middle about 1% of the square below the item's.
+    // These are badge-icon.swift's numbers on the icon's 1024 grid (centre 227.7 right of and below the middle,
+    // 356.6 across), scaled to the Dock item: measured off a screenshot, the item's square is about 2.8% wider than
+    // the icon's grid (0.972 of it is icon), and the icon's middle sits about 0.6% of the square above the item's.
     let square = min(icon.frame.width, icon.frame.height)
-    let size = (square * 0.348).rounded()
-    let centre = CGPoint(x: icon.frame.midX + square * 0.222, y: icon.frame.midY + square * 0.232)
-    let topLeft = CGPoint(x: (centre.x - size / 2).rounded(), y: (centre.y - size / 2).rounded())
+    // To the half point, not the whole: a whole-point step is 3% of the badge, enough to show beside a Brave icon.
+    func halfPoints(_ value: CGFloat) -> CGFloat { (value * 2).rounded() / 2 }
+    let size = halfPoints(square * 0.338)
+    let centre = CGPoint(x: icon.frame.midX + square * 0.216, y: icon.frame.midY + square * 0.209)
+    let topLeft = CGPoint(x: halfPoints(centre.x - size / 2), y: halfPoints(centre.y - size / 2))
     let frame = NSRect(x: topLeft.x, y: mainScreenHeight - topLeft.y - size, width: size, height: size)
     let badge = letterBadgeWindows[key] ?? makeBadgeWindow(LetterBadgeView(frame: .zero))
     letterBadgeWindows[key] = badge
