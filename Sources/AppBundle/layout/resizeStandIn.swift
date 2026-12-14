@@ -172,7 +172,11 @@ private func show(_ standIn: ResizeStandIn, image: CGImage?) {
     layer.shadowOpacity = 0.3
     layer.shadowRadius = 14
     layer.shadowOffset = CGSize(width: 0, height: 6)
+    // Without actions: a layer that's added fades in by default, and a see-through picture showed the window leaving.
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
     overlay.contentView?.layer?.addSublayer(layer)
+    CATransaction.commit()
     standIn.layer = layer
     animate(layer, from: standIn.from, to: standIn.target, on: standIn.display, start: standIn.start, duration: standIn.duration)
     // In front of the window it stands in for, so nothing shows between the picture appearing and the window leaving.
