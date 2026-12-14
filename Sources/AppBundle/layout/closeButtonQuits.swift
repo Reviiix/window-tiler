@@ -1,0 +1,76 @@
+import AppKit
+import Common
+
+// ---------- Frame animation patch: the red button quits an app with its last window ----------
+// Closing a window with its red button leaves its app running in plenty of cases: most Mac apps stay open with no
+// windows, and some (Electron apps like Slack and Claude, Fork) only hide the window. A click on a window's red button
+// that leaves its app with no window at all (none showing, minimised or in full screen) now quits the app, as if Quit
+// had been chosen: it can still ask about unsaved work. A window that doesn't close (a "save changes?" sheet) quits
+// nothing. Finder is left running, and with Window Tiler disabled the red button is macOS's alone.
+
+private struct PressedCloseButton: Sendable { let pid: pid_t; let windowId: UInt32 }
+
+/// The red button pressed by the mouse button that's down, found while it's still there: by the time the button is
+/// let go, the window may be gone.
+@MainActor private var closeButtonUnderPress: (at: Point, lookup: Task<PressedCloseButton?, Never>)? = nil
+
+@MainActor
+func noteMouseDownForCloseButton(at point: Point) {
+    closeButtonUnderPress = nil
+    guard isAutolayoutOn, TrayMenuModel.shared.isEnabled else { return }
+    let at = CGPoint(x: point.x, y: point.y)
+    closeButtonUnderPress = (point, Task.detached { closeButton(at: at) })
+}
+
+@MainActor
+func quitAppIfCloseButtonClosedItsLastWindow(at point: Point) {
+    guard let press = closeButtonUnderPress else { return }
+    closeButtonUnderPress = nil
+    // A click, not a press that slid off the button (which macOS takes as cancelled).
+    guard abs(press.at.x - point.x) + abs(press.at.y - point.y) < 6 else { return }
+    Task.startUnstructured { @MainActor in
+        guard let pressed = await press.lookup.value,
+              let nsApp = NSRunningApplication(processIdentifier: pressed.pid), nsApp.activationPolicy == .regular,
+              nsApp.bundleIdentifier != "com.apple.finder",
+              let app = MacApp.allAppsMap[pressed.pid] ?? MacApp.allAppsMap.values.first(where: { $0.nsApp == nsApp })
+        else { return }
+        // Looked at once the window has had time to go, and again a little later for an app that shuts a window with
+        // an animation or opens another in its place (a tab coming forward).
+        for delay in [0.6, 1.4] {
+            try await Task.sleep(for: .milliseconds(Int(delay * 1000)))
+            guard TrayMenuModel.shared.isEnabled, !nsApp.isTerminated else { return }
+            try await app.refreshWindowsNow()
+            let windows = MacWindow.allWindows.filter { $0.macApp === app && $0.lifeStatus != .dead }
+            let closed = windows.first { app.nativeWindowId(of: $0.windowId) == pressed.windowId }
+            if closed?.lifeStatus == .alive { return } // still there: it asked something first, or wouldn't close
+            let others = windows.filter { $0 !== closed && !($0.parent is MacosPopupWindowsContainer) }
+            if !others.isEmpty { return }
+        }
+        logAnimated("red button: window=\(pressed.windowId) was the last of \(nsApp.localizedName ?? "?"); quitting it")
+        nsApp.terminate()
+    }
+}
+
+/// The window whose red button is at `point`, if that's what is there. Asked of that window's app only, quickly.
+private func closeButton(at point: CGPoint) -> PressedCloseButton? {
+    // The frontmost ordinary window under the point.
+    let windows = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+    guard let window = windows.first(where: { info in
+        guard (info[kCGWindowLayer as String] as? Int) == 0,
+              let bounds = (info[kCGWindowBounds as String] as? [String: Any]).flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) })
+        else { return false }
+        return bounds.contains(point)
+    }),
+        let pid = (window[kCGWindowOwnerPID as String] as? Int).map({ pid_t($0) }), pid != myPid,
+        let windowId = (window[kCGWindowNumber as String] as? Int).map({ UInt32($0) })
+    else { return nil }
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.3)
+    var element: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &element) == .success, let element else { return nil }
+    var subrole: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole) == .success,
+          subrole as? String == "AXCloseButton"
+    else { return nil }
+    return PressedCloseButton(pid: pid, windowId: windowId)
+}

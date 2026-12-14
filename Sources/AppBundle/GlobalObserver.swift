@@ -58,6 +58,7 @@ enum GlobalObserver {
             Task.startUnstructured { @MainActor in
                 lastLeftMouseDownLocation = mouseLocation
                 lastLeftMouseDownTimestamp = timestamp
+                noteMouseDownForCloseButton(at: mouseLocation)
             }
         }
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { event in
@@ -70,6 +71,7 @@ enum GlobalObserver {
                 lastLeftMouseUp = (CFAbsoluteTimeGetCurrent(), mouseLocation) // frame animation patch
                 restoreMinimizedWindowAfterDockClick(at: mouseLocation, heldFor: timestamp - lastLeftMouseDownTimestamp, modifiers: modifiers) // frame animation patch
                 fillScreenAfterTitleBarDoubleClick(at: mouseLocation, clickCount: clickCount, modifiers: modifiers) // frame animation patch
+                quitAppIfCloseButtonClosedItsLastWindow(at: mouseLocation) // frame animation patch
                 try await resetManipulatedWithMouseIfPossible()
                 let mouseLocation = mouseLocation
                 let clickedMonitor = mouseLocation.monitorApproximation

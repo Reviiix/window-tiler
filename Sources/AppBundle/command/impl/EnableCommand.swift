@@ -24,6 +24,7 @@ struct EnableCommand: Command {
         }
 
         TrayMenuModel.shared.isEnabled = newState
+        setDockCommandClickOn(newState) // frame animation patch
         if newState {
             for workspace in Workspace.all {
                 for window in workspace.allLeafWindowsRecursive where window.isFloating {

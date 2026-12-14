@@ -14,6 +14,9 @@ final class MacApp: AbstractApp {
     private let windows: ThreadGuardedValue<[UInt32: AxWindow]> = .init([:])
     private let frameAnimator: ThreadGuardedValue<FrameAnimator> = .init(FrameAnimator()) // frame animation patch
     @MainActor private var demotedTabs: [OpaqueWindowId: CFAbsoluteTime] = [:] // frame animation patch
+    /// Frame animation patch: windows that were taken for a tab sent to the back, but were still listed by their app a
+    /// second later, so are windows of their own (see applyWindowStatuses).
+    @MainActor private var windowsNotTabs: Set<OpaqueWindowId> = []
     private var windowsCount = 0
     var lastFocusedNativeWindowOpaqueId: OpaqueWindowId? = nil
     private var thread: Thread?
@@ -32,13 +35,14 @@ final class MacApp: AbstractApp {
 
     private init(
         _ nsApp: NSRunningApplication,
+        _ pid: pid_t, // frame animation patch: not always nsApp's own (see getOrRegister)
         _ axApp: AXUIElement,
         _ axSubscriptions: [AxSubscription],
         _ thread: Thread,
     ) {
         self.nsApp = nsApp
         self.axApp = .init(axApp)
-        self.pid = nsApp.processIdentifier
+        self.pid = pid
         self.rawAppBundleId = nsApp.bundleIdentifier
         // Frame animation patch: a browser's installed web apps (YouTube, YouTube Music) run under ids of their own, but
         // their windows are the browser's and need the same handling (picture-in-picture, the tab-drag exemptions).
@@ -56,7 +60,11 @@ final class MacApp: AbstractApp {
         // Don't perceive any of the lock screen windows as real windows
         // Otherwise, false positive ax notifications might trigger that lead to gcWindows
         if nsApp.bundleIdentifier == lockScreenAppBundleId { return nil }
-        let pid = nsApp.processIdentifier
+        // Frame animation patch: an app that restarts itself while starting up (LibreOffice on its first run) can stay
+        // in the running-apps list with a process id of -1, which no accessibility call reaches, so none of its windows
+        // would ever be managed. macOS hands back that same entry when asked for the real process id, so the id is
+        // looked up from the process running the app's executable and used in place of the entry's own.
+        guard let pid = nsApp.processIdentifier > 0 ? nsApp.processIdentifier : realPid(of: nsApp) else { return nil }
         // AX requests crash if you send them to yourself
         if pid == myPid { return nil }
 
@@ -71,14 +79,14 @@ final class MacApp: AbstractApp {
 
         let thread = Thread {
             $axTaskLocalAppThreadToken.withValue(AxAppThreadToken(pid: pid, idForDebug: nsApp.idForDebug)) {
-                let axApp = AXUIElementCreateApplication(nsApp.processIdentifier)
+                let axApp = AXUIElementCreateApplication(pid)
                 let handlers: HandlerToNotifKeyMapping = unsafe [
                     (refreshObs, [kAXWindowCreatedNotification, kAXFocusedWindowChangedNotification] + (experimentalNativeTabs ? [kAXMainWindowChangedNotification] : [])),
                 ]
                 let job = RunLoopJob(.cancellable)
-                let subscriptions = (try? unsafe AxSubscription.bulkSubscribe(nsApp, axApp, job, handlers)) ?? []
+                let subscriptions = (try? unsafe AxSubscription.bulkSubscribe(pid, axApp, job, handlers)) ?? []
                 let isGood = !subscriptions.isEmpty
-                let app = isGood ? MacApp(nsApp, axApp, subscriptions, Thread.current) : nil
+                let app = isGood ? MacApp(nsApp, pid, axApp, subscriptions, Thread.current) : nil
 
                 let appAxSubscriptionsThreadGuarded = app?.appAxSubscriptions
                 let windowsThreadGuarded = app?.windows
@@ -124,6 +132,7 @@ final class MacApp: AbstractApp {
     func closeAndUnregisterAxWindow(_ windowId: OpaqueWindowId) {
         if serverArgs.isReadOnly { return }
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
+        dropResizeStandIn(windowId) // frame animation patch
         guard let nativeWindowId = nativeWindowId(of: windowId) else { return }
         _ = withWindowAsync(windowId, .cancellable) { [windows, frameAnimator] window, job in
             frameAnimator.threadGuarded.stop(nativeWindowId) // frame animation patch
@@ -142,9 +151,9 @@ final class MacApp: AbstractApp {
 
     // todo merge together with detectNewWindows
     func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? {
-        let nativeWindowId = try await thread?.runInLoop(cm) { [nsApp, axApp, windows] job in
+        let nativeWindowId = try await thread?.runInLoop(cm) { [pid, axApp, windows] job in
             try axApp.threadGuarded.getIndividual(Ax.focusedWindowAttr).valueOrNil
-                .flatMap { try windows.threadGuarded.getOrRegisterAxWindow(windowId: $0.windowId, $0.ax.cast, nsApp, job) }?
+                .flatMap { try windows.threadGuarded.getOrRegisterAxWindow(windowId: $0.windowId, $0.ax.cast, pid, job) }?
                 .windowId
         }
         guard let nativeWindowId else { return nil }
@@ -187,6 +196,18 @@ final class MacApp: AbstractApp {
         // whether to slide or jump. Everything else first finishes any running slide, then applies as upstream does.
         let duration = frameAnimationDuration
         guard let nativeWindowId = nativeWindowId(of: windowId) else { return }
+        // Frame animation patch: a slide that resizes the window is shown by a picture of it (resizeStandIn.swift).
+        if duration > 0, let topLeft, let size {
+            let target = Rect(topLeftX: topLeft.x, topLeftY: topLeft.y, width: size.width, height: size.height)
+            if slideWithResizeStandIn(self, windowId, nativeId: nativeWindowId, to: target, duration: duration,
+                                      isPlainSlide: growFrom == nil && !slidesDuringDrag)
+            {
+                return
+            }
+        } else {
+            forgetResizeStandInTarget(windowId)
+        }
+        finishResizeStandIn(windowId)
         setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp, frameAnimator, pid] window, job in
             if duration > 0, let topLeft, let size {
                 frameAnimator.threadGuarded.animate(
@@ -218,6 +239,7 @@ final class MacApp: AbstractApp {
 
     func setAxFrameForTermination(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
+        finishResizeStandIn(windowId) // frame animation patch
         let semaphore = DispatchSemaphore(value: 0)
         let nativeId = nativeWindowId(of: windowId)
         let job = withWindowAsync(windowId, .nonCancellable) { [axApp, frameAnimator] window, job in
@@ -278,6 +300,7 @@ final class MacApp: AbstractApp {
 
     func setNativeFullscreen(_ windowId: OpaqueWindowId, _ value: Bool) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
+        finishResizeStandIn(windowId) // frame animation patch
         let nativeId = nativeWindowId(of: windowId)
         setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [frameAnimator] window, job in
             if let nativeId { frameAnimator.threadGuarded.stop(nativeId) } // frame animation patch
@@ -287,6 +310,7 @@ final class MacApp: AbstractApp {
 
     func setNativeMinimized(_ windowId: OpaqueWindowId, _ value: Bool) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
+        finishResizeStandIn(windowId) // frame animation patch
         let nativeId = nativeWindowId(of: windowId)
         setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [frameAnimator] window, job in
             if let nativeId { frameAnimator.threadGuarded.stop(nativeId) } // frame animation patch
@@ -298,14 +322,32 @@ final class MacApp: AbstractApp {
     /// is written to it (the user sent it into macOS full screen or minimised it).
     /// Frame animation patch: the window has closed. What was kept about its frame goes with it.
     func forgetClosedWindow(_ windowId: OpaqueWindowId) {
+        dropResizeStandIn(windowId)
         guard let nativeId = nativeWindowId(of: windowId) else { return }
         WindowLeastSizes.shared.forget(pid: pid, id: nativeId)
         _ = thread?.runInLoopAsync(job: RunLoopJob(.nonCancellable)) { [frameAnimator] _ in frameAnimator.threadGuarded.windowClosed(nativeId) }
     }
 
     func stopFrameAnimation(_ windowId: OpaqueWindowId) {
+        finishResizeStandIn(windowId)
         guard let nativeId = nativeWindowId(of: windowId) else { return }
         _ = withWindowAsync(windowId, .cancellable) { [frameAnimator] _, _ in frameAnimator.threadGuarded.stop(nativeId) }
+    }
+
+    /// Frame animation patch: see FrameAnimator.hideUnderStandIn.
+    func hideUnderResizeStandIn(_ windowId: OpaqueWindowId, at hideAt: CGPoint) {
+        guard let nativeId = nativeWindowId(of: windowId) else { return }
+        _ = withWindowAsync(windowId, .nonCancellable) { [frameAnimator] window, _ in
+            frameAnimator.threadGuarded.hideUnderStandIn(window, id: nativeId, at: hideAt)
+        }
+    }
+
+    /// Frame animation patch: see FrameAnimator.landFromStandIn.
+    func landFromResizeStandIn(_ windowId: OpaqueWindowId, at target: Rect) {
+        guard let nativeId = nativeWindowId(of: windowId) else { return }
+        _ = withWindowAsync(windowId, .nonCancellable) { [frameAnimator] window, _ in
+            frameAnimator.threadGuarded.landFromStandIn(window, id: nativeId, at: target)
+        }
     }
 
     func dumpWindowAxInfo(windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> [String: Json] {
@@ -360,7 +402,9 @@ final class MacApp: AbstractApp {
     ) async throws -> [MacApp: ResOrTimeout<[OpaqueWindowId: WindowLifeStatus]>] {
         for app in MacApp.allAppsMap.values { // gc dead apps
             try checkCancellation(.cancellable)
-            if app.nsApp.isTerminated {
+            // Frame animation patch: an app registered under a process id of its own (see getOrRegister) is gone once
+            // that process is, whatever its running-apps entry says.
+            if app.nsApp.isTerminated || app.pid != app.nsApp.processIdentifier && kill(app.pid, 0) != 0 && errno == ESRCH {
                 await app.destroy()
             }
         }
@@ -410,7 +454,7 @@ final class MacApp: AbstractApp {
         }
         guard let thread else { return .succ([:]) }
         let refreshed = try await thread
-            .runInLoop(.cancellable) { [nsApp, windows, axApp, bgTabsScheduledForPrune] (job) -> ResOrTimeout<([UInt32: WindowLifeStatus], [UInt32: AxNativeTabGroupFingerprint])> in
+            .runInLoop(.cancellable) { [nsApp, pid, windows, axApp, bgTabsScheduledForPrune] (job) -> ResOrTimeout<([UInt32: WindowLifeStatus], [UInt32: AxNativeTabGroupFingerprint])> in
                 let axWindows: [WindowIdAndAxUiElement]
                 var didListAxWindows = false // frame animation patch: ghost window check below needs a real list
                 switch axApp.threadGuarded.getIndividual(Ax.windowsAttr) {
@@ -434,7 +478,7 @@ final class MacApp: AbstractApp {
                 var aliveWindowIds: Set<UInt32> = []
                 for (id, window) in axWindows {
                     try job.checkCancellation()
-                    try aliveOrInvisible.getOrRegisterAxWindow(windowId: id, window, nsApp, job)
+                    try aliveOrInvisible.getOrRegisterAxWindow(windowId: id, window, pid, job)
                     aliveWindowIds.insert(id)
                 }
 
@@ -519,6 +563,14 @@ final class MacApp: AbstractApp {
         }
     }
 
+    /// Frame animation patch: whether one of `windowIds` (this app's), other than `exception`, is minimised.
+    @MainActor private func hasMinimizedWindow(among windowIds: Set<OpaqueWindowId>, besides exception: OpaqueWindowId) async throws -> Bool {
+        for id in windowIds where id != exception {
+            if try await MacWindow.allWindowsMap[id]?.isMacosMinimized(.cancellable) == true { return true }
+        }
+        return false
+    }
+
     /// Frame animation patch: registers this app's windows and sets their life status from a refresh.
     /// A window that comes to the front of a macOS tab group (a tab switched to, a new tab, or the next tab after the
     /// front one closed) takes the tile of the tab it replaces, instead of one of its own. It's recognised by either:
@@ -531,6 +583,15 @@ final class MacApp: AbstractApp {
     @MainActor func applyWindowStatuses(_ newStatuses: [OpaqueWindowId: WindowLifeStatus]) async throws {
         var statuses = newStatuses
         let now = CFAbsoluteTimeGetCurrent()
+        // A window still listed a second after it was taken for a tab sent to the back is a window of its own. It isn't
+        // taken for a tab by its frame again: a JetBrains IDE opens a second project's window exactly on top of the
+        // first, and the two otherwise handed one tile back and forth every second for good, focus going with it,
+        // so nothing could be typed in either.
+        for (windowId, since) in demotedTabs where now - since >= 1.0 && statuses[windowId] == .alive {
+            if windowsNotTabs.insert(windowId).inserted { logAnimated("window=\(windowId) is still listed a second after going to the back: not a tab") }
+        }
+        // (One that really goes to the back of a tab group later can be a tab again.)
+        windowsNotTabs = windowsNotTabs.filter { newStatuses[$0] == .alive }
         demotedTabs = demotedTabs.filter { now - $0.value < 1.0 && statuses[$0.key] == .alive }
         for windowId in demotedTabs.keys { statuses[windowId] = .invisible }
         if !demotedTabs.isEmpty { scheduleRefreshForDemotedTabs() }
@@ -544,8 +605,26 @@ final class MacApp: AbstractApp {
         seenWindowIds.formUnion(statuses.keys)
         let tiled = shownBefore.compactMap { MacWindow.allWindowsMap[$0] }.filter { $0.parent is TilingContainer }
         var arrived: [MacWindow] = []
-        for (windowId, lifeStatus) in statuses {
+        for (windowId, listedStatus) in statuses {
             guard let window = try await MacWindow.getOrRegister(windowId: windowId, macApp: self) else { continue }
+            var lifeStatus = listedStatus
+            // While a tab group is minimised its app lists every tab, each as a minimised window, so a background tab
+            // looks like a window of its own. It stays a background tab: as a window it would come back with the group
+            // and get a tile, taking the group's slot (a tab remembers it on going to the back) or the screen's last
+            // free one, so the front tab could end up on the next screen with room. A background tab not met before
+            // (Window Tiler started after the group was made) turns up here: never shown, already minimised, as
+            // another window of its app that was showing is minimised.
+            let wasBackgroundTab = window.lifeStatus == .invisible
+            if lifeStatus == .alive, !experimentalNativeTabs,
+               wasBackgroundTab || !shownBefore.contains(windowId) && newStatuses.count > 1,
+               try await window.isMacosMinimized(.cancellable)
+            {
+                let isBackgroundTab = if wasBackgroundTab { true } else { try await hasMinimizedWindow(among: shownBefore, besides: windowId) }
+                if isBackgroundTab {
+                    lifeStatus = .invisible
+                    statuses[windowId] = .invisible
+                }
+            }
             // A tiled window going to the back is a tab making way for another: its slot is remembered, for a
             // successor that only turns up after the screen has been laid out without it (autolayoutWindowReplaced).
             if lifeStatus == .invisible, window.lifeStatus == .alive, window.parent is TilingContainer, let workspace = window.nodeWorkspace {
@@ -612,7 +691,9 @@ final class MacApp: AbstractApp {
             }
             for window in arrived {
                 let rect = try await window.getAxRect(.cancellable)
-                if let rect, let index = tiledFrames.firstIndex(where: { $0.window != window && $0.frames.contains { $0.isSameTabGroupFrame(as: rect) } }) {
+                if let rect, !windowsNotTabs.contains(window.windowId),
+                   let index = tiledFrames.firstIndex(where: { $0.window != window && $0.frames.contains { $0.isSameTabGroupFrame(as: rect) } })
+                {
                     let replaced = tiledFrames.remove(at: index).window
                     wentToBack.removeAll { $0 == replaced }
                     takeTile(of: replaced, for: window, now)
@@ -826,7 +907,7 @@ private final class AxWindow {
         self.axSubscriptions = axSubscriptions
     }
 
-    static func new(windowId: UInt32, _ ax: AXUIElement, _ nsApp: NSRunningApplication, _ job: RunLoopJob) throws -> AxWindow? {
+    static func new(windowId: UInt32, _ ax: AXUIElement, _ pid: pid_t, _ job: RunLoopJob) throws -> AxWindow? {
         let (subrole, closeButton, fullscreenButton, minimizeButton) = ax.getMultiple(
             Ax.subroleAttr,
             Ax.closeButtonAttr,
@@ -849,7 +930,7 @@ private final class AxWindow {
             (movedObs, [kAXMovedNotification]),
             (resizedObs, [kAXResizedNotification]),
         ]
-        let subscriptions = try unsafe AxSubscription.bulkSubscribe(nsApp, ax, job, handlers)
+        let subscriptions = try unsafe AxSubscription.bulkSubscribe(pid, ax, job, handlers)
         if subscriptions.isEmpty { return nil }
         return AxWindow(windowId: windowId, ax, fingerprint, subscriptions)
     }
@@ -859,7 +940,7 @@ extension [UInt32: AxWindow] {
     @discardableResult fileprivate mutating func getOrRegisterAxWindow(
         windowId id: UInt32,
         _ axWindow: AXUIElement,
-        _ nsApp: NSRunningApplication,
+        _ pid: pid_t,
         _ job: RunLoopJob,
     ) throws -> AxWindow? {
         if let existing = self[id] { return existing }
@@ -867,13 +948,40 @@ extension [UInt32: AxWindow] {
         // It helps with apps that allow dragging their tabs out to create new windows
         if isLeftMouseButtonDown { return nil }
 
-        if let window = try AxWindow.new(windowId: id, axWindow, nsApp, job) {
+        if let window = try AxWindow.new(windowId: id, axWindow, pid, job) {
             self[id] = window
             return window
         } else {
             return nil
         }
     }
+}
+
+// Frame animation patch: the last process found for each executable, so the full process scan below only runs again
+// once that process has gone. The scan would otherwise run on every refresh for as long as the app stays open.
+@MainActor private var realPidByExecutable: [String: pid_t] = [:]
+
+/// The process id for a running-apps entry whose own id is -1 (see getOrRegister): that of the process running the
+/// entry's executable. Nil if there is none, or more than one and so no telling which.
+@MainActor private func realPid(of nsApp: NSRunningApplication) -> pid_t? {
+    guard let executable = nsApp.executableURL?.resolvingSymlinksInPath().path else { return nil }
+    if let pid = realPidByExecutable[executable], executablePath(of: pid) == executable { return pid }
+    realPidByExecutable[executable] = nil
+    let count = proc_listallpids(nil, 0)
+    guard count > 0 else { return nil }
+    var pids = [pid_t](repeating: 0, count: Int(count) + 64) // room for processes started in between
+    let filled = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
+    let matches = pids.prefix(max(0, Int(filled))).filter { $0 > 0 && executablePath(of: $0) == executable }
+    guard matches.count == 1, let pid = matches.first else { return nil }
+    realPidByExecutable[executable] = pid
+    logAnimated("\(nsApp.localizedName ?? "?") is listed without a process id; using pid=\(pid)")
+    return pid
+}
+
+private func executablePath(of pid: pid_t) -> String? {
+    var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+    guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+    return URL(fileURLWithPath: String(cString: buffer)).resolvingSymlinksInPath().path
 }
 
 private func getAxRect(window: AXUIElement) -> Rect? {
@@ -919,6 +1027,10 @@ private func disableAnimations<T>(app: AXUIElement, _ job: RunLoopJob, _ body: (
 // snap their own size, like Terminal's text grid, would otherwise re-slide on every layout pass), or the app is too
 // slow to keep up. Window Tiler ignores the move/resize notifications a slide causes (AnimatingWindowRegistry), so the
 // steps aren't mistaken for mouse drags and don't each trigger a full refresh.
+
+/// Frame animation patch: how late every slide from rest starts, so the picture a resize stand-in slides
+/// (resizeStandIn.swift) has been taken by then (about 20 ms) and it sets off with the windows beside it.
+let slideStartDelay: CFTimeInterval = 0.03
 
 var frameAnimationDuration: CFTimeInterval {
     let milliseconds = UserDefaults.standard.object(forKey: "FrameAnimationDurationMs") as? Int ?? 200
@@ -1080,7 +1192,7 @@ final class FrameAnimator {
             parked.remove(id)
             lastTargets[id] = target
             jump(window, start)
-            animations[id] = Animation(window: window, from: start, to: target, start: CFAbsoluteTimeGetCurrent(), duration: duration,
+            animations[id] = Animation(window: window, from: start, to: target, start: CFAbsoluteTimeGetCurrent() + slideStartDelay, duration: duration,
                                        current: start, display: target.center.display ?? CGMainDisplayID())
             AnimatingWindowRegistry.shared.markAnimating(pid: pid, id: id)
             startTimerIfNeeded()
@@ -1164,7 +1276,8 @@ final class FrameAnimator {
         let isAlreadyMoving = animations[id] != nil
         // Stepped in time with the faster of the screens it's on.
         let display = [fromDisplay, toDisplay].compactMap { $0 }.max { $0.refreshRate < $1.refreshRate } ?? CGMainDisplayID()
-        animations[id] = Animation(window: window, from: from, to: target, start: CFAbsoluteTimeGetCurrent(), duration: tripDuration,
+        // A slide from rest starts a moment late, with every other one, so a resize stand-in's picture is ready for it.
+        animations[id] = Animation(window: window, from: from, to: target, start: CFAbsoluteTimeGetCurrent() + (isAlreadyMoving ? 0 : slideStartDelay), duration: tripDuration,
                                    current: from, isLongTrip: isLongTrip, easesIn: isLongTrip && !isAlreadyMoving, display: display,
                                    startedDuringPress: slidesDuringDrag && isLeftMouseButtonPressed ? leftMouseDownCount : nil)
         AnimatingWindowRegistry.shared.markAnimating(pid: pid, id: id)
@@ -1175,6 +1288,31 @@ final class FrameAnimator {
         parked.insert(id)
         lastTargets[id] = nil
         refusals[id] = nil
+    }
+
+    /// Frame animation patch: a picture of the window slides and resizes in its place (resizeStandIn.swift), so the
+    /// window itself is put out of sight at `hideAt`: only moved, so its app doesn't lay it out again. Window Tiler
+    /// ignores what that move sets off until the window lands.
+    func hideUnderStandIn(_ window: AXUIElement, id: UInt32, at hideAt: CGPoint) {
+        forget(id)
+        parked.insert(id)
+        AnimatingWindowRegistry.shared.markAnimating(pid: pid, id: id)
+        if let app {
+            _ = try? disableAnimations(app: app, RunLoopJob(.nonCancellable)) {
+                window.set(Ax.topLeftCornerAttr, Point(x: hideAt.x, y: hideAt.y))
+            }
+        }
+        stopTimerIfIdle()
+    }
+
+    /// Frame animation patch: the stand-in has reached the window's tile. The window is given its new frame in one go,
+    /// the one time its app lays it out for this slide, and looked at later as after any slide.
+    func landFromStandIn(_ window: AXUIElement, id: UInt32, at target: Rect) {
+        parked.remove(id)
+        refusals[id] = nil
+        lastTargets[id] = target
+        jump(window, target, id: id)
+        checkLater(window, id: id, target, delays: [0.08, 0.3, 0.6, 1.0, 2.0])
     }
 
     /// Ends a running slide where it is (the window is going fullscreen, minimised or closed).
@@ -1337,6 +1475,7 @@ final class FrameAnimator {
         }
         let stepStart = CFAbsoluteTimeGetCurrent()
         for (id, animation) in animations where only?.contains(id) ?? true {
+            if stepStart < animation.start { continue } // not started yet (slideStartDelay)
             let progress = min(1, (stepStart - animation.start) / animation.duration)
             // At the end of a slide that follows the size being shown, the last size is asked for and given a moment to
             // show, so the window's last move lands with it.
@@ -1594,17 +1733,30 @@ final class FrameAnimator {
                     if delays.count <= (shrinksFirst ? 4 : 2) {
                         self.smallSizeFixes[id] = target
                         logAnimated("look window=\(id) size a little out: \(actual) asked again for \(target)\(shrinksFirst ? ", smaller first" : "")")
+                        var didNothing = false
                         if shrinksFirst {
                             AnimatingWindowRegistry.shared.markFinished(pid: self.pid, id: id)
                             window.set(Ax.sizeAttr, CGSize(width: isTooWide ? max(100, target.width - 60) : actual.width,
                                                            height: isTooTall ? max(100, target.height - 60) : actual.height))
+                            // (An app answers with the size it has taken straight after a write.) Read before the
+                            // tile's frame is asked for again: a window snapping to a text grid rounds that back up to
+                            // the size it had, and was taken for one that can't shrink (Terminal, 5 points too tall
+                            // at full height, then counted as needing the whole screen's height).
+                            if let after = getAxRect(window: window) {
+                                didNothing = abs(after.width - actual.width) <= 1 && abs(after.height - actual.height) <= 1
+                            }
                         }
                         self.jump(window, target, id: id)
-                        // (An app answers with the size it has taken straight after a write.)
-                        if shrinksFirst, let after = getAxRect(window: window),
-                           abs(after.width - actual.width) <= 1, abs(after.height - actual.height) <= 1
-                        {
+                        if didNothing {
                             self.windowsShrinkingFirstDidNothingFor.insert(id)
+                            // Asked for a clearly smaller size and didn't budge: that's as small as its app lets it go
+                            // (Fork won't go below 752 wide, 16 more than half the laptop). The layout is told, as for
+                            // a window that's further out, so it gets that much room and its neighbour the rest instead
+                            // of the two overlapping. A window snapping to a text grid does shrink, so isn't caught.
+                            let width = isTooWide ? actual.width : 0, height = isTooTall ? actual.height : 0
+                            if WindowLeastSizes.shared.note(pid: self.pid, id: id, width: width, height: height) {
+                                Task { @MainActor in scheduleCancellableCompleteRefreshSession(.ax("windowLeastSize")) }
+                            }
                         }
                     }
                 }
@@ -1852,7 +2004,7 @@ private extension Rect {
 
 /// Frame animation patch: where the window server has a window right now, without asking its app (about 15
 /// microseconds; a write to the app is milliseconds and makes it lay out again). nil if the window is gone.
-private func windowServerRect(_ id: UInt32) -> Rect? {
+func windowServerRect(_ id: UInt32) -> Rect? {
     var bounds = CGRect.zero
     guard CGSGetWindowBounds(CGSMainConnectionID(), id, &bounds) == 0, bounds.width > 0, bounds.height > 0 else { return nil }
     return Rect(topLeftX: bounds.minX, topLeftY: bounds.minY, width: bounds.width, height: bounds.height)

@@ -25,12 +25,13 @@ final class MacWindow: Window {
     static func getOrRegister(windowId: OpaqueWindowId, macApp: MacApp) async throws -> MacWindow? {
         if let existing = allWindowsMap[windowId] { return existing }
         let rect = try await macApp.getAxRect(windowId, .cancellable)
+        let droppedOn = workspaceOfWindowDroppedByMouse // frame animation patch
         let data = try await unbindAndGetBindingDataForNewWindow(
             windowId,
             macApp,
             isStartup
                 ? (rect?.center.monitorApproximation ?? mainMonitorInfo).visibleWorkspace
-                : workspaceOfWindowDroppedByMouse ?? globalFocus.workspace,
+                : droppedOn ?? globalFocus.workspace,
             window: nil,
             .cancellable,
         )
@@ -43,6 +44,8 @@ final class MacWindow: Window {
 
         try await debugWindowsIfRecording(window, .cancellable)
         if try await !restoreClosedWindowsCacheIfNeeded(newlyDetectedWindow: window) {
+            // Frame animation patch: it goes to the screen with the fewest windows (autolayoutShapes.swift).
+            if !isStartup && droppedOn == nil { autolayoutWindowOpened(window, isNew: true) }
             await runOnWindowDetected(ifConventional: window)
         }
         return window
