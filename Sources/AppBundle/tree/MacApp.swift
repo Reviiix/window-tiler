@@ -1024,6 +1024,10 @@ private func disableAnimations<T>(app: AXUIElement, _ job: RunLoopJob, _ body: (
 // slow to keep up. Window Tiler ignores the move/resize notifications a slide causes (AnimatingWindowRegistry), so the
 // steps aren't mistaken for mouse drags and don't each trigger a full refresh.
 
+/// Frame animation patch: how late every slide from rest starts, so the picture a resize stand-in slides
+/// (resizeStandIn.swift) has been taken by then (about 20 ms) and it sets off with the windows beside it.
+let slideStartDelay: CFTimeInterval = 0.03
+
 var frameAnimationDuration: CFTimeInterval {
     let milliseconds = UserDefaults.standard.object(forKey: "FrameAnimationDurationMs") as? Int ?? 200
     return CFTimeInterval(max(0, min(milliseconds, 2000))) / 1000
@@ -1184,7 +1188,7 @@ final class FrameAnimator {
             parked.remove(id)
             lastTargets[id] = target
             jump(window, start)
-            animations[id] = Animation(window: window, from: start, to: target, start: CFAbsoluteTimeGetCurrent(), duration: duration,
+            animations[id] = Animation(window: window, from: start, to: target, start: CFAbsoluteTimeGetCurrent() + slideStartDelay, duration: duration,
                                        current: start, display: target.center.display ?? CGMainDisplayID())
             AnimatingWindowRegistry.shared.markAnimating(pid: pid, id: id)
             startTimerIfNeeded()
@@ -1268,7 +1272,8 @@ final class FrameAnimator {
         let isAlreadyMoving = animations[id] != nil
         // Stepped in time with the faster of the screens it's on.
         let display = [fromDisplay, toDisplay].compactMap { $0 }.max { $0.refreshRate < $1.refreshRate } ?? CGMainDisplayID()
-        animations[id] = Animation(window: window, from: from, to: target, start: CFAbsoluteTimeGetCurrent(), duration: tripDuration,
+        // A slide from rest starts a moment late, with every other one, so a resize stand-in's picture is ready for it.
+        animations[id] = Animation(window: window, from: from, to: target, start: CFAbsoluteTimeGetCurrent() + (isAlreadyMoving ? 0 : slideStartDelay), duration: tripDuration,
                                    current: from, isLongTrip: isLongTrip, easesIn: isLongTrip && !isAlreadyMoving, display: display,
                                    startedDuringPress: slidesDuringDrag && isLeftMouseButtonPressed ? leftMouseDownCount : nil)
         AnimatingWindowRegistry.shared.markAnimating(pid: pid, id: id)
@@ -1466,6 +1471,7 @@ final class FrameAnimator {
         }
         let stepStart = CFAbsoluteTimeGetCurrent()
         for (id, animation) in animations where only?.contains(id) ?? true {
+            if stepStart < animation.start { continue } // not started yet (slideStartDelay)
             let progress = min(1, (stepStart - animation.start) / animation.duration)
             // At the end of a slide that follows the size being shown, the last size is asked for and given a moment to
             // show, so the window's last move lands with it.
