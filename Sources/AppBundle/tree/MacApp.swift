@@ -132,6 +132,7 @@ final class MacApp: AbstractApp {
     func closeAndUnregisterAxWindow(_ windowId: OpaqueWindowId) {
         if serverArgs.isReadOnly { return }
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
+        dropResizeStandIn(windowId) // frame animation patch
         guard let nativeWindowId = nativeWindowId(of: windowId) else { return }
         _ = withWindowAsync(windowId, .cancellable) { [windows, frameAnimator] window, job in
             frameAnimator.threadGuarded.stop(nativeWindowId) // frame animation patch
@@ -195,6 +196,18 @@ final class MacApp: AbstractApp {
         // whether to slide or jump. Everything else first finishes any running slide, then applies as upstream does.
         let duration = frameAnimationDuration
         guard let nativeWindowId = nativeWindowId(of: windowId) else { return }
+        // Frame animation patch: a slide that resizes the window is shown by a picture of it (resizeStandIn.swift).
+        if duration > 0, let topLeft, let size {
+            let target = Rect(topLeftX: topLeft.x, topLeftY: topLeft.y, width: size.width, height: size.height)
+            if slideWithResizeStandIn(self, windowId, nativeId: nativeWindowId, to: target, duration: duration,
+                                      isPlainSlide: growFrom == nil && !slidesDuringDrag)
+            {
+                return
+            }
+        } else {
+            forgetResizeStandInTarget(windowId)
+        }
+        finishResizeStandIn(windowId)
         setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp, frameAnimator, pid] window, job in
             if duration > 0, let topLeft, let size {
                 frameAnimator.threadGuarded.animate(
@@ -226,6 +239,7 @@ final class MacApp: AbstractApp {
 
     func setAxFrameForTermination(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
+        finishResizeStandIn(windowId) // frame animation patch
         let semaphore = DispatchSemaphore(value: 0)
         let nativeId = nativeWindowId(of: windowId)
         let job = withWindowAsync(windowId, .nonCancellable) { [axApp, frameAnimator] window, job in
@@ -286,6 +300,7 @@ final class MacApp: AbstractApp {
 
     func setNativeFullscreen(_ windowId: OpaqueWindowId, _ value: Bool) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
+        finishResizeStandIn(windowId) // frame animation patch
         let nativeId = nativeWindowId(of: windowId)
         setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [frameAnimator] window, job in
             if let nativeId { frameAnimator.threadGuarded.stop(nativeId) } // frame animation patch
@@ -295,6 +310,7 @@ final class MacApp: AbstractApp {
 
     func setNativeMinimized(_ windowId: OpaqueWindowId, _ value: Bool) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
+        finishResizeStandIn(windowId) // frame animation patch
         let nativeId = nativeWindowId(of: windowId)
         setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [frameAnimator] window, job in
             if let nativeId { frameAnimator.threadGuarded.stop(nativeId) } // frame animation patch
@@ -306,14 +322,32 @@ final class MacApp: AbstractApp {
     /// is written to it (the user sent it into macOS full screen or minimised it).
     /// Frame animation patch: the window has closed. What was kept about its frame goes with it.
     func forgetClosedWindow(_ windowId: OpaqueWindowId) {
+        dropResizeStandIn(windowId)
         guard let nativeId = nativeWindowId(of: windowId) else { return }
         WindowLeastSizes.shared.forget(pid: pid, id: nativeId)
         _ = thread?.runInLoopAsync(job: RunLoopJob(.nonCancellable)) { [frameAnimator] _ in frameAnimator.threadGuarded.windowClosed(nativeId) }
     }
 
     func stopFrameAnimation(_ windowId: OpaqueWindowId) {
+        finishResizeStandIn(windowId)
         guard let nativeId = nativeWindowId(of: windowId) else { return }
         _ = withWindowAsync(windowId, .cancellable) { [frameAnimator] _, _ in frameAnimator.threadGuarded.stop(nativeId) }
+    }
+
+    /// Frame animation patch: see FrameAnimator.hideUnderStandIn.
+    func hideUnderResizeStandIn(_ windowId: OpaqueWindowId, at hideAt: CGPoint) {
+        guard let nativeId = nativeWindowId(of: windowId) else { return }
+        _ = withWindowAsync(windowId, .nonCancellable) { [frameAnimator] window, _ in
+            frameAnimator.threadGuarded.hideUnderStandIn(window, id: nativeId, at: hideAt)
+        }
+    }
+
+    /// Frame animation patch: see FrameAnimator.landFromStandIn.
+    func landFromResizeStandIn(_ windowId: OpaqueWindowId, at target: Rect) {
+        guard let nativeId = nativeWindowId(of: windowId) else { return }
+        _ = withWindowAsync(windowId, .nonCancellable) { [frameAnimator] window, _ in
+            frameAnimator.threadGuarded.landFromStandIn(window, id: nativeId, at: target)
+        }
     }
 
     func dumpWindowAxInfo(windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> [String: Json] {
@@ -994,6 +1028,10 @@ private func disableAnimations<T>(app: AXUIElement, _ job: RunLoopJob, _ body: (
 // slow to keep up. Window Tiler ignores the move/resize notifications a slide causes (AnimatingWindowRegistry), so the
 // steps aren't mistaken for mouse drags and don't each trigger a full refresh.
 
+/// Frame animation patch: how late every slide from rest starts, so the picture a resize stand-in slides
+/// (resizeStandIn.swift) has been taken by then (about 20 ms) and it sets off with the windows beside it.
+let slideStartDelay: CFTimeInterval = 0.03
+
 var frameAnimationDuration: CFTimeInterval {
     let milliseconds = UserDefaults.standard.object(forKey: "FrameAnimationDurationMs") as? Int ?? 200
     return CFTimeInterval(max(0, min(milliseconds, 2000))) / 1000
@@ -1154,7 +1192,7 @@ final class FrameAnimator {
             parked.remove(id)
             lastTargets[id] = target
             jump(window, start)
-            animations[id] = Animation(window: window, from: start, to: target, start: CFAbsoluteTimeGetCurrent(), duration: duration,
+            animations[id] = Animation(window: window, from: start, to: target, start: CFAbsoluteTimeGetCurrent() + slideStartDelay, duration: duration,
                                        current: start, display: target.center.display ?? CGMainDisplayID())
             AnimatingWindowRegistry.shared.markAnimating(pid: pid, id: id)
             startTimerIfNeeded()
@@ -1238,7 +1276,8 @@ final class FrameAnimator {
         let isAlreadyMoving = animations[id] != nil
         // Stepped in time with the faster of the screens it's on.
         let display = [fromDisplay, toDisplay].compactMap { $0 }.max { $0.refreshRate < $1.refreshRate } ?? CGMainDisplayID()
-        animations[id] = Animation(window: window, from: from, to: target, start: CFAbsoluteTimeGetCurrent(), duration: tripDuration,
+        // A slide from rest starts a moment late, with every other one, so a resize stand-in's picture is ready for it.
+        animations[id] = Animation(window: window, from: from, to: target, start: CFAbsoluteTimeGetCurrent() + (isAlreadyMoving ? 0 : slideStartDelay), duration: tripDuration,
                                    current: from, isLongTrip: isLongTrip, easesIn: isLongTrip && !isAlreadyMoving, display: display,
                                    startedDuringPress: slidesDuringDrag && isLeftMouseButtonPressed ? leftMouseDownCount : nil)
         AnimatingWindowRegistry.shared.markAnimating(pid: pid, id: id)
@@ -1249,6 +1288,31 @@ final class FrameAnimator {
         parked.insert(id)
         lastTargets[id] = nil
         refusals[id] = nil
+    }
+
+    /// Frame animation patch: a picture of the window slides and resizes in its place (resizeStandIn.swift), so the
+    /// window itself is put out of sight at `hideAt`: only moved, so its app doesn't lay it out again. Window Tiler
+    /// ignores what that move sets off until the window lands.
+    func hideUnderStandIn(_ window: AXUIElement, id: UInt32, at hideAt: CGPoint) {
+        forget(id)
+        parked.insert(id)
+        AnimatingWindowRegistry.shared.markAnimating(pid: pid, id: id)
+        if let app {
+            _ = try? disableAnimations(app: app, RunLoopJob(.nonCancellable)) {
+                window.set(Ax.topLeftCornerAttr, Point(x: hideAt.x, y: hideAt.y))
+            }
+        }
+        stopTimerIfIdle()
+    }
+
+    /// Frame animation patch: the stand-in has reached the window's tile. The window is given its new frame in one go,
+    /// the one time its app lays it out for this slide, and looked at later as after any slide.
+    func landFromStandIn(_ window: AXUIElement, id: UInt32, at target: Rect) {
+        parked.remove(id)
+        refusals[id] = nil
+        lastTargets[id] = target
+        jump(window, target, id: id)
+        checkLater(window, id: id, target, delays: [0.08, 0.3, 0.6, 1.0, 2.0])
     }
 
     /// Ends a running slide where it is (the window is going fullscreen, minimised or closed).
@@ -1411,6 +1475,7 @@ final class FrameAnimator {
         }
         let stepStart = CFAbsoluteTimeGetCurrent()
         for (id, animation) in animations where only?.contains(id) ?? true {
+            if stepStart < animation.start { continue } // not started yet (slideStartDelay)
             let progress = min(1, (stepStart - animation.start) / animation.duration)
             // At the end of a slide that follows the size being shown, the last size is asked for and given a moment to
             // show, so the window's last move lands with it.
@@ -1939,7 +2004,7 @@ private extension Rect {
 
 /// Frame animation patch: where the window server has a window right now, without asking its app (about 15
 /// microseconds; a write to the app is milliseconds and makes it lay out again). nil if the window is gone.
-private func windowServerRect(_ id: UInt32) -> Rect? {
+func windowServerRect(_ id: UInt32) -> Rect? {
     var bounds = CGRect.zero
     guard CGSGetWindowBounds(CGSMainConnectionID(), id, &bounds) == 0, bounds.width > 0, bounds.height > 0 else { return nil }
     return Rect(topLeftX: bounds.minX, topLeftY: bounds.minY, width: bounds.width, height: bounds.height)
