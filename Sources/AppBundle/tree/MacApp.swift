@@ -197,11 +197,15 @@ final class MacApp: AbstractApp {
         let duration = frameAnimationDuration
         guard let nativeWindowId = nativeWindowId(of: windowId) else { return }
         // Frame animation patch: a slide that resizes the window is shown by a picture of it (resizeStandIn.swift).
-        if duration > 0, let topLeft, let size, growFrom == nil, !slidesDuringDrag,
-           slideWithResizeStandIn(self, windowId, nativeId: nativeWindowId,
-                                  to: Rect(topLeftX: topLeft.x, topLeftY: topLeft.y, width: size.width, height: size.height), duration: duration)
-        {
-            return
+        if duration > 0, let topLeft, let size {
+            let target = Rect(topLeftX: topLeft.x, topLeftY: topLeft.y, width: size.width, height: size.height)
+            if slideWithResizeStandIn(self, windowId, nativeId: nativeWindowId, to: target, duration: duration,
+                                      isPlainSlide: growFrom == nil && !slidesDuringDrag)
+            {
+                return
+            }
+        } else {
+            forgetResizeStandInTarget(windowId)
         }
         finishResizeStandIn(windowId)
         setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp, frameAnimator, pid] window, job in

@@ -28,9 +28,10 @@ private let landingTimeout: CFTimeInterval = 0.4
 private let settledTime: CFTimeInterval = 0.05
 
 @MainActor private var resizeStandIns: [OpaqueWindowId: ResizeStandIn] = [:]
-/// The frame each window was last landed in, so a layout pass that asks for it again (an app that won't take it) is
-/// left to FrameAnimator, which knows how to keep asking without sliding every time.
-@MainActor private var landedFrames: [OpaqueWindowId: Rect] = [:]
+/// The frame each window was last given, whoever slid it there. Only a new one gets a stand-in: one asked for again is
+/// a slide FrameAnimator is running (a new window growing in), or a frame the app won't take, which FrameAnimator
+/// knows how to keep asking for without sliding every time.
+@MainActor private var lastTargets: [OpaqueWindowId: Rect] = [:]
 /// One clear window over each screen to draw the stand-ins in.
 @MainActor private var overlays: [CGDirectDisplayID: NSWindow] = [:]
 @MainActor private var didAskForScreenCapture = false
@@ -68,14 +69,22 @@ private let settledTime: CFTimeInterval = 0.05
 
 /// True if the slide to `target` is shown by a stand-in (and so isn't FrameAnimator's to do). Callable from any thread
 /// (as MacApp's frame calls are), but only the main thread's layouts are shown this way.
-func slideWithResizeStandIn(_ macApp: MacApp, _ windowId: OpaqueWindowId, nativeId: UInt32, to target: Rect, duration: CFTimeInterval) -> Bool {
+/// `isPlainSlide`: not a new window growing in, nor one sliding out of the way of a drag (those are FrameAnimator's).
+func slideWithResizeStandIn(_ macApp: MacApp, _ windowId: OpaqueWindowId, nativeId: UInt32, to target: Rect, duration: CFTimeInterval,
+                            isPlainSlide: Bool) -> Bool
+{
     guard Thread.isMainThread else { return false }
     nonisolated(unsafe) let macApp = macApp // on the main thread, where it's used throughout
-    return MainActor.assumeIsolated { unsafe slideWithStandIn(macApp, windowId, nativeId: nativeId, to: target, duration: duration) }
+    return MainActor.assumeIsolated {
+        let isNewTarget = lastTargets.updateValue(target, forKey: windowId)?.isNearly(target) != true
+        return unsafe slideWithStandIn(macApp, windowId, nativeId: nativeId, to: target, duration: duration, isNewSlide: isPlainSlide && isNewTarget)
+    }
 }
 
 @MainActor
-private func slideWithStandIn(_ macApp: MacApp, _ windowId: OpaqueWindowId, nativeId: UInt32, to target: Rect, duration: CFTimeInterval) -> Bool {
+private func slideWithStandIn(_ macApp: MacApp, _ windowId: OpaqueWindowId, nativeId: UInt32, to target: Rect, duration: CFTimeInterval,
+                              isNewSlide: Bool) -> Bool
+{
     if let standIn = resizeStandIns[windowId] {
         // Window Tiler re-applies the layout often; the same target keeps the running slide going.
         if standIn.target.isNearly(target) { return true }
@@ -103,7 +112,7 @@ private func slideWithStandIn(_ macApp: MacApp, _ windowId: OpaqueWindowId, nati
         return false
     }
     guard isResizeStandInOn, !isLeftMouseButtonDown,
-          landedFrames[windowId]?.isNearly(target) != true,
+          isNewSlide,
           NSWorkspace.shared.frontmostApplication?.bundleIdentifier != lockScreenAppBundleId,
           let from = windowServerRect(nativeId),
           abs(from.width - target.width) >= 1 || abs(from.height - target.height) >= 1,
@@ -147,6 +156,12 @@ private func finishStandIn(_ windowId: OpaqueWindowId) {
     remove(standIn)
 }
 
+/// The window was moved some other way (hidden in a corner, floated): its next frame is a new one, whatever it is.
+func forgetResizeStandInTarget(_ windowId: OpaqueWindowId) {
+    guard Thread.isMainThread else { return }
+    MainActor.assumeIsolated { _ = lastTargets.removeValue(forKey: windowId) }
+}
+
 /// The window has closed: its stand-in goes, and nothing is written to it.
 func dropResizeStandIn(_ windowId: OpaqueWindowId) {
     guard Thread.isMainThread else { return }
@@ -155,7 +170,7 @@ func dropResizeStandIn(_ windowId: OpaqueWindowId) {
 
 @MainActor
 private func dropStandIn(_ windowId: OpaqueWindowId) {
-    landedFrames[windowId] = nil
+    lastTargets[windowId] = nil
     guard let standIn = resizeStandIns.removeValue(forKey: windowId) else { return }
     standIn.generation += 1
     remove(standIn)
@@ -241,7 +256,6 @@ private func waitForLanding(_ standIn: ResizeStandIn, since landedAt: CFTimeInte
     let isDone = shown == nil || isInPlace && (hasSize || now - sizeSince >= settledTime) || now - landedAt >= landingTimeout
     if isDone {
         resizeStandIns[standIn.windowId] = nil
-        landedFrames[standIn.windowId] = target
         fadeOut(standIn)
         return
     }
