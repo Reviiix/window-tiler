@@ -224,7 +224,15 @@ private func show(_ standIn: ResizeStandIn, image: CGImage?) {
         case .bottomRightCorner: CGPoint(x: monitor.visibleRect.maxX - 1, y: monitor.visibleRect.maxY - 1)
         case .bottomLeftCorner: CGPoint(x: monitor.visibleRect.minX + 1 - standIn.from.width, y: monitor.visibleRect.maxY - 1)
     }
-    standIn.macApp.hideUnderResizeStandIn(standIn.windowId, at: hideAt)
+    // A frame later: the stand-in's first frame on screen is waited for (it holds still over the window until its slide
+    // starts), so the window is never gone before it shows. Put out of sight straight away, it sometimes was, for a frame.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.017) {
+        MainActor.assumeIsolated {
+            guard resizeStandIns[standIn.windowId] === standIn, !standIn.isLanding else { return }
+            standIn.macApp.hideUnderResizeStandIn(standIn.windowId, at: hideAt)
+        }
+    }
+    logAnimated("stand-in window=\(standIn.nativeId) \(standIn.from) -> \(standIn.target)\(image == nil ? " (plain)" : "")")
     scheduleLanding(standIn)
 }
 
@@ -256,6 +264,7 @@ private func waitForLanding(_ standIn: ResizeStandIn, since landedAt: CFTimeInte
     let isDone = shown == nil || isInPlace && (hasSize || now - sizeSince >= settledTime) || now - landedAt >= landingTimeout
     if isDone {
         resizeStandIns[standIn.windowId] = nil
+        logAnimated("stand-in window=\(standIn.nativeId) done after \(Int((now - landedAt) * 1000)) ms: shown \(shown.map { "\($0)" } ?? "gone"), tile \(target)")
         fadeOut(standIn)
         return
     }
