@@ -7,8 +7,9 @@ import Common
 //   1 window: full screen   2: side by side   3: one big on the left, two stacked on the right
 //   4: one in each corner
 // A window that opens (a new one, or one restored from the Dock) goes to the visible screen with the fewest windows;
-// when that's a tie with the screen it opened on, it stays there. A window dropped on a screen by the mouse (a tab torn
-// off) stays where it was dropped.
+// when that's a tie with the screen it opened on, it stays there. A new window opened from one of its app's windows (a
+// second browser window, a project opened from an IDE) stays on the screen that window is on, unless that's full. A
+// window dropped on a screen by the mouse (a tab torn off) stays where it was dropped.
 // A fifth window arriving on a screen moves to the visible screen with the fewest windows, if one has fewer than 4;
 // when every screen is full it floats instead.
 // A window that has just arrived on a screen its windows can't all fit on (windows that won't go narrower than half a
@@ -181,7 +182,7 @@ private func gatherStrandedWindows() {
 /// hasn't really changed, so nothing moves.
 @MainActor
 func autolayoutWindowReplaced(_ old: OpaqueWindowId, by new: OpaqueWindowId) {
-    openingWindows.remove(new) // a tab keeps its group's tile rather than going to another screen
+    openingWindows[new] = nil // a tab keeps its group's tile rather than going to another screen
     var wasStillCounted = false
     for (name, ids) in tiledWindowsByWorkspace where ids.contains(old) {
         tiledWindowsByWorkspace[name] = ids.subtracting([old]).union([new])
@@ -198,24 +199,33 @@ func autolayoutWindowReplaced(_ old: OpaqueWindowId, by new: OpaqueWindowId) {
     }
 }
 
-/// Windows that have just opened (new, or restored from the Dock), until the next pass has placed them.
-@MainActor private var openingWindows: Set<OpaqueWindowId> = []
+/// Windows that have just opened, and whether each is new (rather than restored from the Dock), until the next pass has
+/// placed them.
+@MainActor private var openingWindows: [OpaqueWindowId: Bool] = [:]
 
 @MainActor
-func autolayoutWindowOpened(_ window: Window) {
+func autolayoutWindowOpened(_ window: Window, isNew: Bool) {
     guard isAutolayoutOn else { return }
-    openingWindows.insert(window.windowId)
+    openingWindows[window.windowId] = isNew
 }
 
 /// A window that has just opened goes to the visible screen with the fewest windows, unless the screen it opened on
-/// has no more than that. Only tiled windows: a dialog stays by the window it belongs to.
+/// has no more than that. Only tiled windows: a dialog stays by the window it belongs to. A new window that opened on a
+/// screen where its app already has a window was opened from that window, and stays beside it (when that makes the
+/// screen too full, moveOverflowingNewWindows passes it on).
 @MainActor
 private func moveOpeningWindowsToEmptiestScreen() {
-    defer { openingWindows.removeAll() }
+    defer { openingWindows = [:] }
     guard !openingWindows.isEmpty else { return }
     let screens = Workspace.all.filter { $0.isVisible && tiledWindowsByWorkspace[$0.name] != nil }
     for workspace in screens {
-        for window in workspace.rootTilingContainer.allInhabitedLeafWindowsRecursive where openingWindows.contains(window.windowId) {
+        let windows = workspace.rootTilingContainer.allInhabitedLeafWindowsRecursive
+        for window in windows {
+            guard let isNew = openingWindows[window.windowId] else { continue }
+            if isNew, let sibling = windows.first(where: { $0 != window && $0.app.pid == window.app.pid && openingWindows[$0.windowId] == nil }) {
+                logAnimated("window=\(window.windowId) opened on \(workspace.name) beside window=\(sibling.windowId) of its app; stays")
+                continue
+            }
             func count(_ screen: Workspace) -> Int {
                 screen.rootTilingContainer.allInhabitedLeafWindowsRecursive.count { $0 != window }
             }
