@@ -21,8 +21,9 @@ private var isResizeStandInOn: Bool { UserDefaults.standard.object(forKey: "Resi
 private let standInCornerRadius: CGFloat = 12
 /// How long the stand-in takes to fade through to the window once it's in place.
 private let fadeOutTime: CFTimeInterval = 0.12
-/// How long the window may take to show its new frame before the picture goes anyway (an app that won't take it).
-private let landingTimeout: CFTimeInterval = 0.4
+/// How long the window may take to show its new frame before the picture goes anyway (an app that won't take it, or
+/// one as slow to take it as Fork).
+private let landingTimeout: CFTimeInterval = 0.8
 /// How long a size must hold, once the window is in place, to count as the one its app has settled on (Terminal snaps
 /// to its text grid, so it never shows the tile's size exactly).
 private let settledTime: CFTimeInterval = 0.05
@@ -268,7 +269,11 @@ private func waitForLanding(_ standIn: ResizeStandIn, since landedAt: CFTimeInte
     let target = standIn.target
     let isInPlace = shown.map { abs($0.topLeftX - target.topLeftX) <= 1 && abs($0.topLeftY - target.topLeftY) <= 1 } ?? false
     let hasSize = shown.map { abs($0.width - target.width) <= 1 && abs($0.height - target.height) <= 1 } ?? false
-    let isDone = shown == nil || isInPlace && (hasSize || now - sizeSince >= settledTime) || now - landedAt >= landingTimeout
+    // A size that has held for a moment counts only if it's about the tile's (Terminal rounds to whole lines and
+    // columns). An app that's slow to apply sizes (Fork) holds the old one for a while: taken for settled, the picture
+    // went with the window still at its old size, poking off the screen or leaving the desktop showing beside it.
+    let hasRoughSize = shown.map { abs($0.width - target.width) <= 24 && abs($0.height - target.height) <= 24 } ?? false
+    let isDone = shown == nil || isInPlace && (hasSize || hasRoughSize && now - sizeSince >= settledTime) || now - landedAt >= landingTimeout
     if isDone {
         resizeStandIns[standIn.windowId] = nil
         logAnimated("stand-in window=\(standIn.nativeId) done after \(Int((now - landedAt) * 1000)) ms: shown \(shown.map { "\($0)" } ?? "gone"), tile \(target)")
