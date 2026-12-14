@@ -1,0 +1,353 @@
+import AppKit
+import Common
+import QuartzCore
+
+// ---------- Frame animation patch: resize stand-in ----------
+// A slide that resizes a window asks its app for a new size on every frame, and the app lays its content out again for
+// each one: the content jumps from layout to layout while the frame glides, which reads as choppy. Instead a picture of
+// the window, taken as the slide starts, is stretched from the old frame to the new one by Core Animation (so it keeps
+// to the screen's frames whatever the apps or the main thread are doing), while the window waits out of sight. At the
+// end the window is given its new frame once, under the picture, and the picture goes as soon as the window shows at
+// that size: the content is laid out once, at the end. Slides that only move a window, new windows growing in, trips
+// to another screen and the windows that slide out of the way of a drag are left to FrameAnimator, as before.
+// Taking the picture needs Screen Recording permission; without it the stand-in is a plain window-coloured shape.
+// `defaults write local.window-tiler ResizeStandIn -bool false` turns it off.
+
+private var isResizeStandInOn: Bool { UserDefaults.standard.object(forKey: "ResizeStandIn") as? Bool ?? true }
+
+private let standInCornerRadius: CGFloat = 12
+/// How long the window may take to show its new frame before the picture goes anyway (an app that won't take it).
+private let landingTimeout: CFTimeInterval = 0.4
+/// How long a size must hold, once the window is in place, to count as the one its app has settled on (Terminal snaps
+/// to its text grid, so it never shows the tile's size exactly).
+private let settledTime: CFTimeInterval = 0.05
+
+@MainActor private var resizeStandIns: [OpaqueWindowId: ResizeStandIn] = [:]
+/// The frame each window was last landed in, so a layout pass that asks for it again (an app that won't take it) is
+/// left to FrameAnimator, which knows how to keep asking without sliding every time.
+@MainActor private var landedFrames: [OpaqueWindowId: Rect] = [:]
+/// One clear window over each screen to draw the stand-ins in.
+@MainActor private var overlays: [CGDirectDisplayID: NSWindow] = [:]
+@MainActor private var didAskForScreenCapture = false
+
+@MainActor private final class ResizeStandIn {
+    let macApp: MacApp
+    let windowId: OpaqueWindowId
+    let nativeId: UInt32
+    let display: CGDirectDisplayID
+    let from: Rect
+    var target: Rect
+    /// When the slide was asked for (CACurrentMediaTime), so it keeps time with the windows that slide beside it.
+    var start: CFTimeInterval
+    let duration: CFTimeInterval
+    var layer: CALayer? = nil
+    /// Bumped whenever what's scheduled for this stand-in (its landing) is overtaken.
+    var generation = 0
+    var isLanding = false
+
+    init(macApp: MacApp, windowId: OpaqueWindowId, nativeId: UInt32, display: CGDirectDisplayID, from: Rect, target: Rect,
+         start: CFTimeInterval, duration: CFTimeInterval)
+    {
+        self.macApp = macApp
+        self.windowId = windowId
+        self.nativeId = nativeId
+        self.display = display
+        self.from = from
+        self.target = target
+        self.start = start
+        self.duration = duration
+    }
+}
+
+/// True if the slide to `target` is shown by a stand-in (and so isn't FrameAnimator's to do). Callable from any thread
+/// (as MacApp's frame calls are), but only the main thread's layouts are shown this way.
+func slideWithResizeStandIn(_ macApp: MacApp, _ windowId: OpaqueWindowId, nativeId: UInt32, to target: Rect, duration: CFTimeInterval) -> Bool {
+    guard Thread.isMainThread else { return false }
+    nonisolated(unsafe) let macApp = macApp // on the main thread, where it's used throughout
+    return MainActor.assumeIsolated { unsafe slideWithStandIn(macApp, windowId, nativeId: nativeId, to: target, duration: duration) }
+}
+
+@MainActor
+private func slideWithStandIn(_ macApp: MacApp, _ windowId: OpaqueWindowId, nativeId: UInt32, to target: Rect, duration: CFTimeInterval) -> Bool {
+    if let standIn = resizeStandIns[windowId] {
+        // Window Tiler re-applies the layout often; the same target keeps the running slide going.
+        if standIn.target.isNearly(target) { return true }
+        // Sent somewhere else on the way: on the same screen the picture turns there from where it is (or, still
+        // being taken, sets off there).
+        if !standIn.isLanding, displayOf(target) == standIn.display, standIn.layer == nil {
+            standIn.target = target
+            standIn.start = CACurrentMediaTime()
+            return true
+        }
+        if !standIn.isLanding, displayOf(target) == standIn.display, let layer = standIn.layer {
+            standIn.target = target
+            standIn.start = CACurrentMediaTime()
+            standIn.generation += 1
+            let shown = layer.presentation() ?? layer
+            let now = Rect(topLeftX: shown.position.x, topLeftY: shown.position.y, width: shown.bounds.width, height: shown.bounds.height)
+            animate(layer, from: now, to: target, on: standIn.display, start: standIn.start, duration: duration)
+            scheduleLanding(standIn)
+            return true
+        }
+        finishStandIn(windowId)
+        return false
+    }
+    guard isResizeStandInOn, !isLeftMouseButtonDown,
+          landedFrames[windowId]?.isNearly(target) != true,
+          NSWorkspace.shared.frontmostApplication?.bundleIdentifier != lockScreenAppBundleId,
+          let from = windowServerRect(nativeId),
+          abs(from.width - target.width) >= 1 || abs(from.height - target.height) >= 1,
+          let display = displayOf(target), displayOf(from) == display,
+          from.isMostly(inside: CGDisplayBounds(display)), target.isMostly(inside: CGDisplayBounds(display)),
+          isOnScreen(nativeId)
+    else { return false }
+    let standIn = ResizeStandIn(macApp: macApp, windowId: windowId, nativeId: nativeId, display: display, from: from, target: target,
+                                start: CACurrentMediaTime(), duration: duration)
+    resizeStandIns[windowId] = standIn
+    askForScreenCaptureOnce()
+    if CGPreflightScreenCaptureAccess(), unsafe captureWindow != nil {
+        // A picture takes about 20 ms: off the main thread, and the slide catches up when it's ready.
+        DispatchQueue.global(qos: .userInteractive).async {
+            let image = captureWindowImage(nativeId)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard resizeStandIns[windowId] === standIn else { return }
+                    show(standIn, image: image)
+                }
+            }
+        }
+    } else {
+        show(standIn, image: nil)
+    }
+    return true
+}
+
+/// Ends a window's stand-in slide at once, with the window in the frame it was heading for (something else is about
+/// to be done with the window: hidden, floated, put in full screen).
+func finishResizeStandIn(_ windowId: OpaqueWindowId) {
+    guard Thread.isMainThread else { return }
+    MainActor.assumeIsolated { finishStandIn(windowId) }
+}
+
+@MainActor
+private func finishStandIn(_ windowId: OpaqueWindowId) {
+    guard let standIn = resizeStandIns.removeValue(forKey: windowId) else { return }
+    standIn.generation += 1
+    if !standIn.isLanding { standIn.macApp.landFromResizeStandIn(windowId, at: standIn.target) }
+    remove(standIn)
+}
+
+/// The window has closed: its stand-in goes, and nothing is written to it.
+func dropResizeStandIn(_ windowId: OpaqueWindowId) {
+    guard Thread.isMainThread else { return }
+    MainActor.assumeIsolated { dropStandIn(windowId) }
+}
+
+@MainActor
+private func dropStandIn(_ windowId: OpaqueWindowId) {
+    landedFrames[windowId] = nil
+    guard let standIn = resizeStandIns.removeValue(forKey: windowId) else { return }
+    standIn.generation += 1
+    remove(standIn)
+}
+
+@MainActor
+private func show(_ standIn: ResizeStandIn, image: CGImage?) {
+    guard let overlay = overlay(on: standIn.display) else { return finishStandIn(standIn.windowId) }
+    let layer = CALayer()
+    layer.anchorPoint = .zero
+    if let image {
+        layer.contents = image
+        layer.contentsGravity = .resize
+        layer.contentsScale = overlay.backingScaleFactor
+    } else {
+        let isDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        layer.backgroundColor = NSColor(white: isDark ? 0.13 : 0.93, alpha: 1).cgColor
+        layer.cornerRadius = standInCornerRadius
+        layer.cornerCurve = .continuous
+        layer.borderWidth = 1
+        layer.borderColor = NSColor(white: isDark ? 1 : 0, alpha: 0.08).cgColor
+    }
+    layer.shadowColor = NSColor.black.cgColor
+    layer.shadowOpacity = 0.3
+    layer.shadowRadius = 14
+    layer.shadowOffset = CGSize(width: 0, height: 6)
+    overlay.contentView?.layer?.addSublayer(layer)
+    standIn.layer = layer
+    animate(layer, from: standIn.from, to: standIn.target, on: standIn.display, start: standIn.start, duration: standIn.duration)
+    // In front of the window it stands in for, so nothing shows between the picture appearing and the window leaving.
+    overlay.order(.above, relativeTo: Int(standIn.nativeId))
+    CATransaction.flush()
+    let monitor = standIn.target.center.monitorApproximation
+    let hideAt: CGPoint = switch optimalHideCorner(of: monitor, among: globalUnsortedMonitorInfos) {
+        case .bottomRightCorner: CGPoint(x: monitor.visibleRect.maxX - 1, y: monitor.visibleRect.maxY - 1)
+        case .bottomLeftCorner: CGPoint(x: monitor.visibleRect.minX + 1 - standIn.from.width, y: monitor.visibleRect.maxY - 1)
+    }
+    standIn.macApp.hideUnderResizeStandIn(standIn.windowId, at: hideAt)
+    scheduleLanding(standIn)
+}
+
+/// When the picture reaches the tile, the window is put there under it; the picture goes once the window shows.
+@MainActor
+private func scheduleLanding(_ standIn: ResizeStandIn) {
+    let generation = standIn.generation
+    let delay = max(0, standIn.start + standIn.duration - CACurrentMediaTime())
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+        MainActor.assumeIsolated {
+            guard resizeStandIns[standIn.windowId] === standIn, standIn.generation == generation else { return }
+            standIn.isLanding = true
+            standIn.macApp.landFromResizeStandIn(standIn.windowId, at: standIn.target)
+            waitForLanding(standIn, since: CACurrentMediaTime(), lastSize: nil, sizeSince: CACurrentMediaTime())
+        }
+    }
+}
+
+@MainActor
+private func waitForLanding(_ standIn: ResizeStandIn, since landedAt: CFTimeInterval, lastSize: CGSize?, sizeSince: CFTimeInterval) {
+    guard resizeStandIns[standIn.windowId] === standIn else { return }
+    let now = CACurrentMediaTime()
+    let shown = windowServerRect(standIn.nativeId)
+    var sizeSince = sizeSince
+    if let shown, lastSize.map({ abs($0.width - shown.width) >= 1 || abs($0.height - shown.height) >= 1 }) ?? true { sizeSince = now }
+    let target = standIn.target
+    let isInPlace = shown.map { abs($0.topLeftX - target.topLeftX) <= 1 && abs($0.topLeftY - target.topLeftY) <= 1 } ?? false
+    let hasSize = shown.map { abs($0.width - target.width) <= 1 && abs($0.height - target.height) <= 1 } ?? false
+    let isDone = shown == nil || isInPlace && (hasSize || now - sizeSince >= settledTime) || now - landedAt >= landingTimeout
+    if isDone {
+        resizeStandIns[standIn.windowId] = nil
+        landedFrames[standIn.windowId] = target
+        remove(standIn)
+        return
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.004) {
+        MainActor.assumeIsolated { waitForLanding(standIn, since: landedAt, lastSize: shown?.size, sizeSince: sizeSince) }
+    }
+}
+
+@MainActor
+private func remove(_ standIn: ResizeStandIn) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    standIn.layer?.removeFromSuperlayer()
+    CATransaction.commit()
+    standIn.layer = nil
+    if let overlay = overlays[standIn.display], overlay.contentView?.layer?.sublayers?.isEmpty ?? true {
+        overlay.orderOut(nil)
+    }
+}
+
+/// Slides `layer` from `from` to `to` (global top-left coordinates), keeping to the ease-out of FrameAnimator's slides
+/// and to its start time: one that starts late (its picture took a moment) skips the part it missed.
+@MainActor
+private func animate(_ layer: CALayer, from: Rect, to: Rect, on display: CGDirectDisplayID, start: CFTimeInterval, duration: CFTimeInterval) {
+    let screen = CGDisplayBounds(display)
+    func origin(_ rect: Rect) -> CGPoint { CGPoint(x: rect.topLeftX - screen.minX, y: rect.topLeftY - screen.minY) }
+    func bounds(_ rect: Rect) -> CGRect { CGRect(x: 0, y: 0, width: rect.width, height: rect.height) }
+    func shadowPath(_ rect: Rect) -> CGPath {
+        unsafe CGPath(roundedRect: bounds(rect), cornerWidth: standInCornerRadius, cornerHeight: standInCornerRadius, transform: nil)
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.removeAllAnimations()
+    layer.position = origin(to)
+    layer.bounds = bounds(to)
+    layer.shadowPath = shadowPath(to)
+    let group = CAAnimationGroup()
+    group.animations = [
+        basicAnimation("position", from: NSValue(point: origin(from))),
+        basicAnimation("bounds", from: NSValue(rect: bounds(from))),
+        basicAnimation("shadowPath", from: shadowPath(from)),
+    ]
+    group.duration = duration
+    group.beginTime = layer.convertTime(start, from: nil)
+    group.fillMode = .backwards
+    group.timingFunction = CAMediaTimingFunction(controlPoints: 0.33, 1, 0.68, 1) // ease-out cubic, like the slides
+    layer.add(group, forKey: "slide")
+    CATransaction.commit()
+}
+
+private func basicAnimation(_ keyPath: String, from: Any) -> CABasicAnimation {
+    let animation = CABasicAnimation(keyPath: keyPath)
+    animation.fromValue = from
+    return animation
+}
+
+@MainActor
+private func overlay(on display: CGDirectDisplayID) -> NSWindow? {
+    guard let mainScreenHeight = NSScreen.screens.first?.frame.height else { return nil }
+    let bounds = CGDisplayBounds(display)
+    let frame = NSRect(x: bounds.minX, y: mainScreenHeight - bounds.maxY, width: bounds.width, height: bounds.height)
+    if let overlay = overlays[display] {
+        if overlay.frame != frame { overlay.setFrame(frame, display: false) }
+        return overlay
+    }
+    let overlay = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    overlay.isReleasedWhenClosed = false
+    overlay.isOpaque = false
+    overlay.backgroundColor = .clear
+    overlay.hasShadow = false
+    overlay.ignoresMouseEvents = true
+    overlay.level = .normal
+    overlay.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
+    let view = NSView(frame: NSRect(origin: .zero, size: frame.size))
+    view.autoresizingMask = [.width, .height]
+    view.layer = CALayer()
+    view.wantsLayer = true
+    view.layer?.isGeometryFlipped = true // top-left coordinates, like the window frames
+    overlay.contentView = view
+    overlays[display] = overlay
+    return overlay
+}
+
+/// Asks for Screen Recording permission the first time a stand-in is needed (macOS asks only once; after that it's
+/// granted in System Settings).
+@MainActor
+private func askForScreenCaptureOnce() {
+    if didAskForScreenCapture { return }
+    didAskForScreenCapture = true
+    if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
+}
+
+@MainActor
+private func displayOf(_ rect: Rect) -> CGDirectDisplayID? {
+    var id: CGDirectDisplayID = 0
+    var count: UInt32 = 0
+    return unsafe CGGetDisplaysWithPoint(rect.center.asCGPoint, 1, &id, &count) == .success && count > 0 ? id : nil
+}
+
+@MainActor
+private func isOnScreen(_ id: UInt32) -> Bool {
+    let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]]
+    return (info?.first?[kCGWindowIsOnscreen as String] as? Bool) == true
+}
+
+// Private window server calls: a picture of one window, as its app last drew it (what yabai's animations use). About
+// 20 ms, against 150 ms for ScreenCaptureKit, which also has to list every window first.
+@_silgen_name("CGSMainConnectionID") private func CGSMainConnectionID() -> Int32
+private typealias CaptureWindowList = @convention(c) (Int32, UnsafeMutablePointer<UInt32>, Int32, UInt32) -> Unmanaged<CFArray>?
+private let captureWindow: CaptureWindowList? = {
+    guard let handle = unsafe dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
+          let symbol = unsafe dlsym(handle, "SLSHWCaptureWindowList")
+    else { return nil }
+    return unsafe unsafeBitCast(symbol, to: CaptureWindowList.self)
+}()
+
+private func captureWindowImage(_ id: UInt32) -> CGImage? {
+    guard let capture = unsafe captureWindow else { return nil }
+    var id = id
+    let ignoreGlobalClipShape: UInt32 = 1 << 11, bestResolution: UInt32 = 1 << 8
+    let images = unsafe capture(CGSMainConnectionID(), &id, 1, ignoreGlobalClipShape | bestResolution)?.takeRetainedValue() as? [CGImage]
+    return images?.first
+}
+
+private extension Rect {
+    func isNearly(_ other: Rect) -> Bool {
+        abs(topLeftX - other.topLeftX) < 1 && abs(topLeftY - other.topLeftY) < 1 &&
+            abs(width - other.width) < 1 && abs(height - other.height) < 1
+    }
+
+    func isMostly(inside bounds: CGRect) -> Bool {
+        let overlap = bounds.intersection(CGRect(x: topLeftX, y: topLeftY, width: width, height: height))
+        return !overlap.isNull && overlap.width * overlap.height >= 0.9 * width * height
+    }
+}
