@@ -4,11 +4,14 @@ import QuartzCore
 
 // ---------- Frame animation patch: resize stand-in ----------
 // A slide that resizes a window asks its app for a new size on every frame, and the app lays its content out again for
-// each one: the content jumps from layout to layout while the frame glides, which reads as choppy. Instead a picture of
-// the window, taken as the slide starts, is stretched from the old frame to the new one by Core Animation (so it keeps
-// to the screen's frames whatever the apps or the main thread are doing), while the window waits out of sight. At the
-// end the window is given its new frame once, under the picture, and the picture goes as soon as the window shows at
-// that size: the content is laid out once, at the end. Slides that only move a window, new windows growing in, trips
+// each one: the content jumps from layout to layout while the frame glides, which reads as choppy. Instead a stand-in
+// slides from the old frame to the new one, moved by Core Animation (so it keeps to the screen's frames whatever the
+// apps or the main thread are doing), while the window waits out of sight. The stand-in is a picture of the window,
+// taken as the slide starts, at its own size: cut off at the frame's edges as the frame shrinks, and with the window's
+// background colour filling the room as it grows (stretched, the content looked squashed). At the end the window is
+// given its new frame once, under the stand-in, which fades out as soon as the window shows at that size: the content
+// is laid out once, at the end. Every slide starts slideStartDelay late, so the picture is ready by the time the
+// windows beside it set off. Slides that only move a window, new windows growing in, trips
 // to another screen and the windows that slide out of the way of a drag are left to FrameAnimator, as before.
 // Taking the picture needs Screen Recording permission; without it the stand-in is a plain window-coloured shape.
 // `defaults write local.window-tiler ResizeStandIn -bool false` turns it off.
@@ -16,6 +19,8 @@ import QuartzCore
 private var isResizeStandInOn: Bool { UserDefaults.standard.object(forKey: "ResizeStandIn") as? Bool ?? true }
 
 private let standInCornerRadius: CGFloat = 12
+/// How long the stand-in takes to fade through to the window once it's in place.
+private let fadeOutTime: CFTimeInterval = 0.12
 /// How long the window may take to show its new frame before the picture goes anyway (an app that won't take it).
 private let landingTimeout: CFTimeInterval = 0.4
 /// How long a size must hold, once the window is in place, to count as the one its app has settled on (Terminal snaps
@@ -40,7 +45,9 @@ private let settledTime: CFTimeInterval = 0.05
     /// When the slide was asked for (CACurrentMediaTime), so it keeps time with the windows that slide beside it.
     var start: CFTimeInterval
     let duration: CFTimeInterval
+    /// What slides (with the shadow), and inside it what cuts the picture off at the frame's edges.
     var layer: CALayer? = nil
+    var clip: CALayer? = nil
     /// Bumped whenever what's scheduled for this stand-in (its landing) is overtaken.
     var generation = 0
     var isLanding = false
@@ -76,16 +83,19 @@ private func slideWithStandIn(_ macApp: MacApp, _ windowId: OpaqueWindowId, nati
         // being taken, sets off there).
         if !standIn.isLanding, displayOf(target) == standIn.display, standIn.layer == nil {
             standIn.target = target
-            standIn.start = CACurrentMediaTime()
+            standIn.start = CACurrentMediaTime() + slideStartDelay
             return true
         }
         if !standIn.isLanding, displayOf(target) == standIn.display, let layer = standIn.layer {
+            // Already moving: it turns at once, as FrameAnimator's slides do.
             standIn.target = target
             standIn.start = CACurrentMediaTime()
             standIn.generation += 1
             let shown = layer.presentation() ?? layer
-            let now = Rect(topLeftX: shown.position.x, topLeftY: shown.position.y, width: shown.bounds.width, height: shown.bounds.height)
-            animate(layer, from: now, to: target, on: standIn.display, start: standIn.start, duration: duration)
+            let screen = CGDisplayBounds(standIn.display)
+            let now = Rect(topLeftX: shown.position.x + screen.minX, topLeftY: shown.position.y + screen.minY,
+                           width: shown.bounds.width, height: shown.bounds.height)
+            animate(standIn, from: now, to: target, start: standIn.start, duration: duration)
             scheduleLanding(standIn)
             return true
         }
@@ -102,11 +112,11 @@ private func slideWithStandIn(_ macApp: MacApp, _ windowId: OpaqueWindowId, nati
           isOnScreen(nativeId)
     else { return false }
     let standIn = ResizeStandIn(macApp: macApp, windowId: windowId, nativeId: nativeId, display: display, from: from, target: target,
-                                start: CACurrentMediaTime(), duration: duration)
+                                start: CACurrentMediaTime() + slideStartDelay, duration: duration)
     resizeStandIns[windowId] = standIn
     askForScreenCaptureOnce()
     if CGPreflightScreenCaptureAccess(), unsafe captureWindow != nil {
-        // A picture takes about 20 ms: off the main thread, and the slide catches up when it's ready.
+        // A picture takes about 20 ms: off the main thread, ready (usually) by the time the slide starts.
         DispatchQueue.global(qos: .userInteractive).async {
             let image = captureWindowImage(nativeId)
             DispatchQueue.main.async {
@@ -154,31 +164,43 @@ private func dropStandIn(_ windowId: OpaqueWindowId) {
 @MainActor
 private func show(_ standIn: ResizeStandIn, image: CGImage?) {
     guard let overlay = overlay(on: standIn.display) else { return finishStandIn(standIn.windowId) }
+    let isDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     let layer = CALayer()
     layer.anchorPoint = .zero
-    if let image {
-        layer.contents = image
-        layer.contentsGravity = .resize
-        layer.contentsScale = overlay.backingScaleFactor
-    } else {
-        let isDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        layer.backgroundColor = NSColor(white: isDark ? 0.13 : 0.93, alpha: 1).cgColor
-        layer.cornerRadius = standInCornerRadius
-        layer.cornerCurve = .continuous
-        layer.borderWidth = 1
-        layer.borderColor = NSColor(white: isDark ? 1 : 0, alpha: 0.08).cgColor
-    }
     layer.shadowColor = NSColor.black.cgColor
     layer.shadowOpacity = 0.3
     layer.shadowRadius = 14
     layer.shadowOffset = CGSize(width: 0, height: 6)
+    let clip = CALayer()
+    clip.anchorPoint = .zero
+    clip.position = .zero
+    clip.masksToBounds = true
+    clip.cornerRadius = standInCornerRadius
+    clip.cornerCurve = .continuous
+    clip.backgroundColor = image.flatMap(backgroundColour) ?? NSColor(white: isDark ? 0.13 : 0.93, alpha: 1).cgColor
+    if let image {
+        // At the size the window had: top left in place, the rest cut off or the background beyond it.
+        let picture = CALayer()
+        picture.anchorPoint = .zero
+        picture.position = .zero
+        picture.bounds = CGRect(x: 0, y: 0, width: standIn.from.width, height: standIn.from.height)
+        picture.contents = image
+        picture.contentsGravity = .resize
+        picture.contentsScale = overlay.backingScaleFactor
+        clip.addSublayer(picture)
+    } else {
+        clip.borderWidth = 1
+        clip.borderColor = NSColor(white: isDark ? 1 : 0, alpha: 0.08).cgColor
+    }
+    layer.addSublayer(clip)
     // Without actions: a layer that's added fades in by default, and a see-through picture showed the window leaving.
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     overlay.contentView?.layer?.addSublayer(layer)
     CATransaction.commit()
     standIn.layer = layer
-    animate(layer, from: standIn.from, to: standIn.target, on: standIn.display, start: standIn.start, duration: standIn.duration)
+    standIn.clip = clip
+    animate(standIn, from: standIn.from, to: standIn.target, start: standIn.start, duration: standIn.duration)
     // In front of the window it stands in for, so nothing shows between the picture appearing and the window leaving.
     overlay.order(.above, relativeTo: Int(standIn.nativeId))
     CATransaction.flush()
@@ -220,12 +242,30 @@ private func waitForLanding(_ standIn: ResizeStandIn, since landedAt: CFTimeInte
     if isDone {
         resizeStandIns[standIn.windowId] = nil
         landedFrames[standIn.windowId] = target
-        remove(standIn)
+        fadeOut(standIn)
         return
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.004) {
         MainActor.assumeIsolated { waitForLanding(standIn, since: landedAt, lastSize: shown?.size, sizeSince: sizeSince) }
     }
+}
+
+/// The window is in place under the stand-in: it fades through to the window rather than vanishing in one frame.
+@MainActor
+private func fadeOut(_ standIn: ResizeStandIn) {
+    guard let layer = standIn.layer else { return remove(standIn) }
+    CATransaction.begin()
+    CATransaction.setCompletionBlock {
+        MainActor.assumeIsolated { remove(standIn) }
+    }
+    let fade = CABasicAnimation(keyPath: "opacity")
+    fade.fromValue = 1
+    fade.toValue = 0
+    fade.duration = fadeOutTime
+    fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+    layer.opacity = 0
+    layer.add(fade, forKey: "fade")
+    CATransaction.commit()
 }
 
 @MainActor
@@ -235,38 +275,46 @@ private func remove(_ standIn: ResizeStandIn) {
     standIn.layer?.removeFromSuperlayer()
     CATransaction.commit()
     standIn.layer = nil
+    standIn.clip = nil
     if let overlay = overlays[standIn.display], overlay.contentView?.layer?.sublayers?.isEmpty ?? true {
         overlay.orderOut(nil)
     }
 }
 
-/// Slides `layer` from `from` to `to` (global top-left coordinates), keeping to the ease-out of FrameAnimator's slides
-/// and to its start time: one that starts late (its picture took a moment) skips the part it missed.
+/// Slides the stand-in from `from` to `to` (global top-left coordinates), keeping to the ease-out of FrameAnimator's
+/// slides and to its start time.
 @MainActor
-private func animate(_ layer: CALayer, from: Rect, to: Rect, on display: CGDirectDisplayID, start: CFTimeInterval, duration: CFTimeInterval) {
-    let screen = CGDisplayBounds(display)
+private func animate(_ standIn: ResizeStandIn, from: Rect, to: Rect, start: CFTimeInterval, duration: CFTimeInterval) {
+    guard let layer = standIn.layer, let clip = standIn.clip else { return }
+    let screen = CGDisplayBounds(standIn.display)
     func origin(_ rect: Rect) -> CGPoint { CGPoint(x: rect.topLeftX - screen.minX, y: rect.topLeftY - screen.minY) }
     func bounds(_ rect: Rect) -> CGRect { CGRect(x: 0, y: 0, width: rect.width, height: rect.height) }
     func shadowPath(_ rect: Rect) -> CGPath {
         unsafe CGPath(roundedRect: bounds(rect), cornerWidth: standInCornerRadius, cornerHeight: standInCornerRadius, transform: nil)
     }
+    func slide(_ animations: [CAAnimation]) -> CAAnimationGroup {
+        let group = CAAnimationGroup()
+        group.animations = animations
+        group.duration = duration
+        group.beginTime = layer.convertTime(start, from: nil)
+        group.fillMode = .backwards // until it starts, where it was
+        group.timingFunction = CAMediaTimingFunction(controlPoints: 0.33, 1, 0.68, 1) // ease-out cubic, like the slides
+        return group
+    }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer.removeAllAnimations()
+    layer.removeAnimation(forKey: "slide")
+    clip.removeAnimation(forKey: "slide")
     layer.position = origin(to)
     layer.bounds = bounds(to)
     layer.shadowPath = shadowPath(to)
-    let group = CAAnimationGroup()
-    group.animations = [
+    clip.bounds = bounds(to)
+    layer.add(slide([
         basicAnimation("position", from: NSValue(point: origin(from))),
         basicAnimation("bounds", from: NSValue(rect: bounds(from))),
         basicAnimation("shadowPath", from: shadowPath(from)),
-    ]
-    group.duration = duration
-    group.beginTime = layer.convertTime(start, from: nil)
-    group.fillMode = .backwards
-    group.timingFunction = CAMediaTimingFunction(controlPoints: 0.33, 1, 0.68, 1) // ease-out cubic, like the slides
-    layer.add(group, forKey: "slide")
+    ]), forKey: "slide")
+    clip.add(slide([basicAnimation("bounds", from: NSValue(rect: bounds(from)))]), forKey: "slide")
     CATransaction.commit()
 }
 
@@ -354,4 +402,25 @@ private extension Rect {
         let overlap = bounds.intersection(CGRect(x: topLeftX, y: topLeftY, width: width, height: height))
         return !overlap.isNull && overlap.width * overlap.height >= 0.9 * width * height
     }
+}
+
+/// The colour along a picture's right edge, a little in from it: usually the window's background, which fills the room
+/// the picture doesn't reach while the window grows. nil if it can't be read.
+private func backgroundColour(of image: CGImage) -> CGColor? {
+    let inset = min(image.width / 4, 12)
+    let strip = CGRect(x: image.width - inset - 1, y: image.height / 4, width: 1, height: max(1, image.height / 2))
+    guard let column = image.cropping(to: strip) else { return nil }
+    var pixel: [UInt8] = [0, 0, 0, 0]
+    let drawn: Bool = pixel.withUnsafeMutableBytes { bytes in
+        guard let context = unsafe CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                             space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return false }
+        context.interpolationQuality = .medium
+        context.draw(column, in: CGRect(x: 0, y: 0, width: 1, height: 1)) // averages the strip
+        return true
+    }
+    guard drawn, pixel[3] > 0 else { return nil }
+    let alpha = CGFloat(pixel[3]) / 255
+    return CGColor(red: CGFloat(pixel[0]) / 255 / alpha, green: CGFloat(pixel[1]) / 255 / alpha, blue: CGFloat(pixel[2]) / 255 / alpha, alpha: 1)
 }
