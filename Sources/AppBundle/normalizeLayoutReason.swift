@@ -92,7 +92,7 @@ import Common
             case .macos(let prevParentKind):
                 if !isMacosFullscreen && !isMacosMinimized && !isMacosWindowOfHiddenApp {
                     // Frame animation patch: restored from the Dock, it goes to the screen with the fewest windows.
-                    if window.parent === macosMinimizedWindowsContainer { autolayoutWindowOpened(window) }
+                    if window.parent === macosMinimizedWindowsContainer { autolayoutWindowOpened(window, isNew: false) }
                     try await exitMacOsNativeUnconventionalState(window: window, prevParentKind: prevParentKind, workspace: workspace, .cancellable)
                 }
         }
