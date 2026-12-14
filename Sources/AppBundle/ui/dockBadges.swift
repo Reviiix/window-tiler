@@ -329,9 +329,12 @@ private func showLetterBadge(_ letter: DockLetter, for icon: DockIcon, _ key: Ba
     guard let mainScreenHeight = NSScreen.screens.first?.frame.height else { return }
     // At the icon's bottom right, where a Brave profile app has its letter, clear of the screen numbers at the top
     // left and an app's own badge at the top right.
-    let size = (min(icon.frame.width, icon.frame.height) * 0.42).rounded()
-    let inset = (icon.frame.width * 0.06).rounded()
-    let topLeft = CGPoint(x: icon.frame.maxX - inset - size, y: icon.frame.maxY - inset - size)
+    // The Dock's item is taller than its icon (room for the running dot below): sized and placed by the icon's square,
+    // as measured off a Brave profile icon beside it.
+    let square = min(icon.frame.width, icon.frame.height)
+    let size = (square * 0.34).rounded()
+    let centre = CGPoint(x: icon.frame.midX + square * 0.115, y: icon.frame.midY + square * 0.135)
+    let topLeft = CGPoint(x: (centre.x - size / 2).rounded(), y: (centre.y - size / 2).rounded())
     let frame = NSRect(x: topLeft.x, y: mainScreenHeight - topLeft.y - size, width: size, height: size)
     let badge = letterBadgeWindows[key] ?? makeBadgeWindow(LetterBadgeView(frame: .zero))
     letterBadgeWindows[key] = badge
