@@ -6,6 +6,9 @@ import Common
 // before each layout pass, so a change re-tiles (and slides) once:
 //   1 window: full screen   2: side by side   3: one big on the left, two stacked on the right
 //   4: one in each corner
+// A window that opens (a new one, or one restored from the Dock) goes to the visible screen with the fewest windows;
+// when that's a tie with the screen it opened on, it stays there. A window dropped on a screen by the mouse (a tab torn
+// off) stays where it was dropped.
 // A fifth window arriving on a screen moves to the visible screen with the fewest windows, if one has fewer than 4;
 // when every screen is full it floats instead.
 // A window that has just arrived on a screen its windows can't all fit on (windows that won't go narrower than half a
@@ -34,6 +37,7 @@ func applyAutolayoutShapes() {
     // experimental-native-tabs, a macOS tab group is one window: its background tabs are invisible).
     for workspace in Workspace.all { workspace.normalizeContainers() }
     gatherStrandedWindows()
+    moveOpeningWindowsToEmptiestScreen()
     moveOverflowingNewWindows()
     moveNewWindowsThatDontFit()
     for workspace in Workspace.all where workspace.isVisible {
@@ -177,6 +181,7 @@ private func gatherStrandedWindows() {
 /// hasn't really changed, so nothing moves.
 @MainActor
 func autolayoutWindowReplaced(_ old: OpaqueWindowId, by new: OpaqueWindowId) {
+    openingWindows.remove(new) // a tab keeps its group's tile rather than going to another screen
     var wasStillCounted = false
     for (name, ids) in tiledWindowsByWorkspace where ids.contains(old) {
         tiledWindowsByWorkspace[name] = ids.subtracting([old]).union([new])
@@ -190,6 +195,40 @@ func autolayoutWindowReplaced(_ old: OpaqueWindowId, by new: OpaqueWindowId) {
     if let saved = savedSlots.removeValue(forKey: old), !wasStillCounted {
         returningSlots[new] = (saved.slot, saved.leftAt)
         tiledWindowsByWorkspace[saved.workspace]?.remove(new)
+    }
+}
+
+/// Windows that have just opened (new, or restored from the Dock), until the next pass has placed them.
+@MainActor private var openingWindows: Set<OpaqueWindowId> = []
+
+@MainActor
+func autolayoutWindowOpened(_ window: Window) {
+    guard isAutolayoutOn else { return }
+    openingWindows.insert(window.windowId)
+}
+
+/// A window that has just opened goes to the visible screen with the fewest windows, unless the screen it opened on
+/// has no more than that. Only tiled windows: a dialog stays by the window it belongs to.
+@MainActor
+private func moveOpeningWindowsToEmptiestScreen() {
+    defer { openingWindows.removeAll() }
+    guard !openingWindows.isEmpty else { return }
+    let screens = Workspace.all.filter { $0.isVisible && tiledWindowsByWorkspace[$0.name] != nil }
+    for workspace in screens {
+        for window in workspace.rootTilingContainer.allInhabitedLeafWindowsRecursive where openingWindows.contains(window.windowId) {
+            func count(_ screen: Workspace) -> Int {
+                screen.rootTilingContainer.allInhabitedLeafWindowsRecursive.count { $0 != window }
+            }
+            let countHere = count(workspace)
+            guard let target = screens.filter({ $0 != workspace }).min(by: { count($0) < count($1) }), count(target) < countHere
+            else { continue }
+            logAnimated("window=\(window.windowId) opened on \(workspace.name) (\(countHere) others); moving it to \(target.name) (\(count(target)))")
+            let wasFocused = window == globalFocus.windowOrNil
+            window.bind(to: target.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+            tiledWindowsByWorkspace[target.name]?.remove(window.windowId) // a newcomer there, so the shape takes it in
+            returningSlots[window.windowId] = nil // its slot was on the screen it left
+            if wasFocused { _ = window.focusWindow() }
+        }
     }
 }
 

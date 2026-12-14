@@ -20,7 +20,8 @@ import Common
 }
 
 /// Frame animation patch: a minimised window comes back to the screen it left, if that's still showing, rather than to
-/// whichever screen has focus when it's restored (a click on the Dock doesn't move focus).
+/// whichever screen has focus when it's restored (a click on the Dock doesn't move focus). From there it goes on to the
+/// screen with the fewest windows, if that has fewer (autolayoutShapes.swift).
 @MainActor private func minimizedWindowsWithHome() -> [(Window, Workspace)] {
     macosMinimizedWindowsContainer.children.filterIsInstance(of: Window.self)
         .map { ($0, autolayoutHome(of: $0) ?? globalFocus.workspace) }
@@ -90,6 +91,8 @@ import Common
                 }
             case .macos(let prevParentKind):
                 if !isMacosFullscreen && !isMacosMinimized && !isMacosWindowOfHiddenApp {
+                    // Frame animation patch: restored from the Dock, it goes to the screen with the fewest windows.
+                    if window.parent === macosMinimizedWindowsContainer { autolayoutWindowOpened(window) }
                     try await exitMacOsNativeUnconventionalState(window: window, prevParentKind: prevParentKind, workspace: workspace, .cancellable)
                 }
         }
