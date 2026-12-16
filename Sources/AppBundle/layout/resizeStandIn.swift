@@ -361,6 +361,13 @@ private func basicAnimation(_ keyPath: String, from: Any) -> CABasicAnimation {
     return animation
 }
 
+/// Top-left coordinates, like the window frames. The view has to be flipped, not only its layer: AppKit sets the layer's
+/// isGeometryFlipped back to what the view says once it's on screen, and from a screen's second slide on the stand-ins
+/// were placed from the bottom up (39 points low on the laptop, where the Dock takes more room than the menu bar).
+private final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
+
 @MainActor
 private func overlay(on display: CGDirectDisplayID) -> NSWindow? {
     guard let mainScreenHeight = NSScreen.screens.first?.frame.height else { return nil }
@@ -378,11 +385,11 @@ private func overlay(on display: CGDirectDisplayID) -> NSWindow? {
     overlay.ignoresMouseEvents = true
     overlay.level = .normal
     overlay.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
-    let view = NSView(frame: NSRect(origin: .zero, size: frame.size))
+    let view = FlippedView(frame: NSRect(origin: .zero, size: frame.size))
     view.autoresizingMask = [.width, .height]
     view.layer = CALayer()
     view.wantsLayer = true
-    view.layer?.isGeometryFlipped = true // top-left coordinates, like the window frames
+    view.layer?.isGeometryFlipped = true
     overlay.contentView = view
     overlays[display] = overlay
     return overlay
