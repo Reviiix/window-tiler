@@ -113,7 +113,12 @@ extension MonitorInfo {
 }
 
 @MainActor func gcMonitors() {
-    if pointToMonitor.count != globalUnsortedMonitorInfos.count {
+    let infos = globalUnsortedMonitorInfos
+    if pointToMonitor.count != infos.count || infos.contains(where: { pointToMonitor[$0.rect.topLeftCorner] == nil }) {
         rearrangeMonitors()
+        return
     }
+    // Frame animation patch: the same screens in the same places, but the room on them can have changed (the Dock resized,
+    // moved or hidden, another resolution). What was kept here was never replaced, and tiles stayed the size they were.
+    for info in infos { pointToMonitor[info.rect.topLeftCorner]?._info = info }
 }

@@ -43,6 +43,21 @@ enum GlobalObserver {
         }
     }
 
+    /// Frame animation patch: the screens' frames and usable areas, as last seen.
+    @MainActor private static var screenFrames: [[CGRect]]? = nil
+
+    /// Frame animation patch. Only a change to where the screens are or how much room is on them counts: the same
+    /// notice comes as the built-in display's brightness changes (how bright HDR can go), many a second. With no screen
+    /// at all (a closed laptop whose monitors have gone to sleep) there's nothing to lay out, and the layout can't do
+    /// without one: the screens' coming back is the next change.
+    @MainActor private static func onScreensChanged() {
+        let frames = NSScreen.screens.map { [$0.frame, $0.visibleFrame] }
+        if frames == screenFrames { return }
+        screenFrames = frames
+        if frames.isEmpty || !TrayMenuModel.shared.isEnabled { return }
+        scheduleCancellableCompleteRefreshSession(.globalObserver(NSApplication.didChangeScreenParametersNotification.rawValue))
+    }
+
     @MainActor
     static func initObserver() {
         let nc = NSWorkspace.shared.notificationCenter
@@ -52,6 +67,10 @@ enum GlobalObserver {
         nc.addObserver(forName: NSWorkspace.didUnhideApplicationNotification, object: nil, queue: .main, using: onNotif)
         nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main, using: onNotif)
         nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main, using: onNotif)
+        // Frame animation patch: the Dock or the resolution has changed how much room there is (gcMonitors).
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+            Task.startUnstructured { @MainActor in onScreensChanged() }
+        }
 
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { event in // frame animation patch
             let timestamp = event.timestamp
