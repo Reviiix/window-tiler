@@ -51,19 +51,27 @@ func quitAppIfCloseButtonClosedItsLastWindow(at point: Point) {
     }
 }
 
+/// How far from its window's top corner a red button can be. Anywhere else a press isn't on one, and the window's app,
+/// which is busy with the press itself, isn't asked what's there.
+private let closeButtonReach = CGSize(width: 120, height: 60)
+
 /// The window whose red button is at `point`, if that's what is there. Asked of that window's app only, quickly.
 private func closeButton(at point: CGPoint) -> PressedCloseButton? {
     // The frontmost ordinary window under the point.
     let windows = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+    var frame = CGRect.zero
     guard let window = windows.first(where: { info in
         guard (info[kCGWindowLayer as String] as? Int) == 0,
               let bounds = (info[kCGWindowBounds as String] as? [String: Any]).flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) })
         else { return false }
+        frame = bounds
         return bounds.contains(point)
     }),
         let pid = (window[kCGWindowOwnerPID as String] as? Int).map({ pid_t($0) }), pid != myPid,
         let windowId = (window[kCGWindowNumber as String] as? Int).map({ UInt32($0) })
     else { return nil }
+    // (At the right in an app laid out from right to left.)
+    guard point.y - frame.minY <= closeButtonReach.height, min(point.x - frame.minX, frame.maxX - point.x) <= closeButtonReach.width else { return nil }
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 0.3)
     var element: AXUIElement?
