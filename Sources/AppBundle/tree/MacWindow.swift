@@ -4,6 +4,8 @@ import Common
 final class MacWindow: Window {
     let macApp: MacApp
     private var prevUnhiddenProportionalPositionInsideWorkspaceRect: Point?
+    /// Frame animation patch: see getRectWithoutWaiting.
+    private var isLeavingCorner = false
 
     @MainActor private init(
         _ id: OpaqueWindowId,
@@ -209,6 +211,7 @@ final class MacWindow: Window {
                 newY = newY.coerce(in: workspaceRect.minY ... max(workspaceRect.minY, workspaceRect.maxY - windowHeight))
 
                 setAxFrame(Point(x: newX, y: newY), nil)
+                isLeavingCorner = true
             case .tiling where evenIfTiled:
                 if let tile = lastAppliedLayoutPhysicalRect { setAxFrame(tile.topLeftCorner, tile.size) }
             case .macosNativeFullscreenWindow, .macosNativeHiddenAppWindow, .macosNativeMinimizedWindow,
@@ -232,6 +235,19 @@ final class MacWindow: Window {
 
     override func getAxRect(_ cm: CancellationMode) async throws -> Rect? {
         try await macApp.getAxRect(windowId, cm)
+    }
+
+    /// Frame animation patch: where the window is, from the window server, without asking its app. Its app is asked
+    /// when the server doesn't know, and for a window that has been told to leave the corner it was hidden in, until it
+    /// has (its app answers after it has moved it): the server would still have it in the corner.
+    func asksAppWhereItIsNext() { isLeavingCorner = true }
+
+    @MainActor
+    func getRectWithoutWaiting(_ cm: CancellationMode) async throws -> Rect? {
+        if !isLeavingCorner, let nativeId = macApp.nativeWindowId(of: windowId), let rect = windowServerRect(nativeId) { return rect }
+        let rect = try await getAxRect(cm)
+        if rect != nil { isLeavingCorner = false }
+        return rect
     }
 }
 

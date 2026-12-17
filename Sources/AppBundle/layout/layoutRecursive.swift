@@ -31,7 +31,12 @@ extension TreeNode {
                 let windows = container.children.filterIsInstance(of: Window.self)
                 // todo make it parallel among different workspaces. Get rid of 'try await'
                 let cm = CancellationMode.cancellable
-                let rects = try await windows.mapConcurrentlyOnMain(cm) { try await $0.getAxRect(cm) } // Probably not idempotent
+                let rects = try await windows.mapConcurrentlyOnMain(cm) { window in // Probably not idempotent
+                    // Frame animation patch: not asked of its app, which can be busy for a second (a Unity editor's
+                    // progress window) with the screens after this one waiting to be laid out.
+                    if let window = window as? MacWindow { return try await window.getRectWithoutWaiting(cm) }
+                    return try await window.getAxRect(cm)
+                }
                 for (window, windowRect) in zip(windows, rects) {
                     window.lastAppliedLayoutPhysicalRect = nil
                     window.lastAppliedLayoutVirtualRect = nil
