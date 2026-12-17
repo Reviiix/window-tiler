@@ -42,13 +42,13 @@ func runHeavyCompleteRefreshSession(
             if shouldLayoutWorkspaces && optimisticallyPreLayoutWorkspaces { try await layoutWorkspaces() }
 
             await refreshModel_nonCancellable()
-            try await refresh()
+            let appsNotAnswering = try await refresh()
             gcMonitors()
 
             updateTrayText()
             scheduleDockBadgeUpdate() // frame animation patch
             SecureInputPanel.shared.refresh()
-            try await normalizeLayoutReason()
+            try await normalizeLayoutReason(notAnswering: appsNotAnswering)
             updateFocusCache(nativeFocused) // frame animation patch: a window that just left the minimised ones can be focused now
             if shouldLayoutWorkspaces { try await layoutWorkspaces() }
         }
@@ -129,8 +129,9 @@ func refreshModel_nonCancellable() async {
     }
 }
 
+/// Returns the apps that didn't answer in time (frame animation patch).
 @MainActor
-private func refresh() async throws {
+private func refresh() async throws -> Set<MacApp> {
     // Garbage collect terminated apps and windows before working with all windows
     let mapping: [MacApp: ResOrTimeout<[OpaqueWindowId: WindowLifeStatus]>] = try await MacApp
         .refreshAllAndGetAliveWindowIds(frontmostAppBundleId: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
@@ -154,6 +155,7 @@ private func refresh() async throws {
 
     // Garbage collect workspaces after apps, because workspaces contain apps.
     Workspace.garbageCollectUnusedWorkspaces()
+    return timedOutApps
 }
 
 func refreshObs(_: AXObserver, _: AXUIElement, notif: CFString, _: UnsafeMutableRawPointer?) {

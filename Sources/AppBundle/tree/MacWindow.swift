@@ -131,6 +131,11 @@ final class MacWindow: Window {
     override func getMacosWindowNativeState(_ cm: CancellationMode) async throws -> MacosWindowNativeState {
         // Frame animation patch: with no answer (a busy app), it's taken to be as it was.
         if let state = try await macApp.getMacosWindowNativeState(windowId, cm) { return state }
+        return lastKnownNativeState
+    }
+
+    /// Frame animation patch: the state the window was in when its app last answered.
+    var lastKnownNativeState: MacosWindowNativeState {
         if parent is MacosMinimizedWindowsContainer { return .nativeMinimized }
         if parent is MacosFullscreenWindowsContainer || isNativeFullscreenInTile { return .nativeFullscreen }
         return .normal
