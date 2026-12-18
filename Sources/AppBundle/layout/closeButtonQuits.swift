@@ -4,9 +4,10 @@ import Common
 // ---------- Frame animation patch: the red button quits an app with its last window ----------
 // Closing a window with its red button leaves its app running in plenty of cases: most Mac apps stay open with no
 // windows, and some (Electron apps like Slack and Claude, Fork) only hide the window. A click on a window's red button
-// that leaves its app with no window at all (none showing, minimised or in full screen) now quits the app, as if Quit
-// had been chosen: it can still ask about unsaved work. A window that doesn't close (a "save changes?" sheet) quits
-// nothing. Finder is left running, and with Window Tiler disabled the red button is macOS's alone.
+// that leaves its app with no window at all (none showing, minimised or in full screen), or that hides the whole app
+// (as Unity Hub's does), now quits the app, as if Quit had been chosen: it can still ask about unsaved work. A window
+// that doesn't close (a "save changes?" sheet) quits nothing. Finder is left running, Unity Hub too while a Unity
+// editor is open (quitting the Hub closes them), and with Window Tiler disabled the red button is macOS's alone.
 
 struct PressedCloseButton: Sendable { let pid: pid_t; let windowId: UInt32 }
 
@@ -62,6 +63,17 @@ func quitAppIfCloseButtonClosedItsLastWindow(at point: Point) {
         for delay in [0.6, 1.4] {
             try await Task.sleep(for: .milliseconds(Int(delay * 1000)))
             guard TrayMenuModel.shared.isEnabled, !nsApp.isTerminated else { return }
+            // An app that hides itself instead of closing its last window (Unity Hub) is done with it too, except
+            // Unity Hub while an editor runs: quitting the Hub closes the editors it opened.
+            if nsApp.isHidden {
+                if nsApp.bundleIdentifier == "com.unity3d.unityhub",
+                   !NSRunningApplication.runningApplications(withBundleIdentifier: unityEditorBundleId).isEmpty
+                {
+                    logAnimated("red button: Unity Hub hid itself, but an editor is open, so it's left running")
+                    return
+                }
+                break
+            }
             try await app.refreshWindowsNow()
             let windows = MacWindow.allWindows.filter { $0.macApp === app && $0.lifeStatus != .dead }
             let closed = windows.first { app.nativeWindowId(of: $0.windowId) == pressed.windowId }
@@ -79,6 +91,8 @@ func quitAppIfCloseButtonClosedItsLastWindow(at point: Point) {
         nsApp.terminate()
     }
 }
+
+private let unityEditorBundleId = "com.unity3d.UnityEditor5.x"
 
 /// How far from its window's top corner a red button can be. Anywhere else a press isn't on one, and the window's app,
 /// which is busy with the press itself, isn't asked what's there.
