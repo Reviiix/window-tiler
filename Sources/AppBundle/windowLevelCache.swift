@@ -2,39 +2,11 @@ import Common
 import CoreGraphics
 import Foundation
 
-@MainActor private var cache: [UInt32: MacOsWindowLevel] = [:]
-@MainActor private var wip: AwaitableOneTimeBroadcastLatch? = nil
-
+/// Frame animation patch: a window's level, asked of the window server for that window alone (microseconds, on Window
+/// Tiler's own connection). It was a list of every window, on the connection the main thread draws on, from a
+/// background thread: see windowServer.swift.
 @MainActor func getWindowLevel(forNativeId windowId: UInt32, _ cm: CancellationMode) async throws -> MacOsWindowLevel? {
-    if let existing = cache[windowId] { return existing }
-    if let wip {
-        try await wip.await(cm)
-        return cache[windowId]
-    }
-    let latch = AwaitableOneTimeBroadcastLatch()
-    defer { await latch.signalToAll() }
-    wip = latch
-    cache = await computeCache()
-    wip = nil
-    return cache[windowId]
-}
-
-@concurrent private func computeCache() async -> [UInt32: MacOsWindowLevel] {
-    var result: [UInt32: MacOsWindowLevel] = [:]
-    let options = CGWindowListOption(arrayLiteral: .excludeDesktopElements, .optionAll)
-    guard let cfArray = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [CFDictionary] else { return [:] }
-    for elem in cfArray {
-        let dict = elem as NSDictionary
-
-        guard let _windowLayer = dict[kCGWindowLayer] else { continue }
-        let windowLayer = ((_windowLayer as! CFNumber) as NSNumber).intValue
-
-        guard let _windowId = dict[kCGWindowNumber] else { continue }
-        let windowId = ((_windowId as! CFNumber) as NSNumber).uint32Value
-
-        result[windowId] = .new(windowLevel: windowLayer)
-    }
-    return result
+    windowServerLevel(windowId).map { .new(windowLevel: $0) }
 }
 
 enum MacOsWindowLevel: Sendable, Equatable {
