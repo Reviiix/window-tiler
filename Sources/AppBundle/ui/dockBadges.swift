@@ -92,7 +92,12 @@ private func lookAtDock(at time: ContinuousClock.Instant) {
         try Task.checkCancellation()
         nextDockLook = nil
         isLookingAtDock = true
-        let icons = await Task.detached(operation: { readDockIcons() }).value
+        let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first
+        let icons: [DockIcon]? = if let dock, isDockShowing(dock) {
+            await Task.detached(operation: { readDockIcons(dock.processIdentifier) }).value
+        } else {
+            nil
+        }
         updateDockBadges(icons)
         isLookingAtDock = false
         let now = ContinuousClock.now
@@ -309,16 +314,29 @@ private final class BadgeWindow: NSWindow {
     }
 }
 
-/// The Dock's app icons, or nil when the Dock isn't showing (an app in macOS full screen, or the Dock hidden).
-private func readDockIcons() -> [DockIcon]? {
-    guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return nil }
+/// Whether the Dock is showing (not while an app is in macOS full screen, or the Dock is hidden), as of at most a
+/// quarter of a second ago: while the badges follow the icons, it isn't asked every frame.
+@MainActor private var dockShowing: (isShowing: Bool, at: ContinuousClock.Instant)? = nil
+
+/// Asked on the main thread: off it, the window list waits for Window Tiler's own drawing to reach the window server
+/// while holding the connection that drawing needs, and the two held each other up for half a second (a stand-in
+/// sliding as the Dock list was read), with every badge and animation stuck meanwhile.
+@MainActor
+private func isDockShowing(_ dock: NSRunningApplication) -> Bool {
+    let now = ContinuousClock.now
+    if let dockShowing, now - dockShowing.at < .milliseconds(250) { return dockShowing.isShowing }
     // Shown only when the Dock's own window is on screen.
     let dockWindowLevel = Int(CGWindowLevelForKey(.dockWindow))
     let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
-    guard onScreen.contains(where: { ($0[kCGWindowOwnerPID as String] as? Int).map(pid_t.init) == dock.processIdentifier &&
+    let isShowing = onScreen.contains(where: { ($0[kCGWindowOwnerPID as String] as? Int).map(pid_t.init) == dock.processIdentifier &&
         ($0[kCGWindowLayer as String] as? Int) == dockWindowLevel })
-    else { return nil }
-    let app = AXUIElementCreateApplication(dock.processIdentifier)
+    dockShowing = (isShowing, now)
+    return isShowing
+}
+
+/// The Dock's app icons, as its accessibility tree has them.
+private func readDockIcons(_ dock: pid_t) -> [DockIcon] {
+    let app = AXUIElementCreateApplication(dock)
     AXUIElementSetMessagingTimeout(app, 0.5)
     func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
