@@ -46,7 +46,11 @@ private func moveWithMouse(_ window: Window) async throws { // todo cover with t
 
 @MainActor
 private func moveFloatingWindow(_ window: Window) async throws {
-    guard let targetWorkspace = try await window.getCenter(.cancellable)?.monitorApproximation.visibleWorkspace else { return }
+    // Frame animation patch: where the window is comes from where the layout after this looks (the window server), not
+    // its app. The app answers with where the window was a moment ago, and a quick drag over the edge of a screen was
+    // still on the screen it came from for this and on the next one for the layout, which threw it back there.
+    let rect = if let window = window as? MacWindow { try await window.getRectWithoutWaiting(.cancellable) } else { try await window.getAxRect(.cancellable) }
+    guard let targetWorkspace = rect?.center.monitorApproximation.visibleWorkspace else { return }
     guard let parent = window.parent else { return }
     if targetWorkspace != parent {
         window.bindAsFloatingWindow(to: targetWorkspace)

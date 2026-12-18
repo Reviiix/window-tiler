@@ -106,7 +106,10 @@ extension Window {
     fileprivate func layoutFloatingWindow(_ context: LayoutContext, _ windowRect: Rect?) {
         let workspace = context.workspace
         let currentMonitor = windowRect?.center.monitorApproximation
-        if let currentMonitor, let windowRect, workspace != currentMonitor.visibleWorkspace {
+        // Frame animation patch: not while the mouse button is down, when it can be being carried to another screen (and
+        // with a quick drag trail the pointer). It joins that screen's workspace while it's carried (moveFloatingWindow)
+        // or when it's dropped (keepFloatingWindowsWhereTheyWereDropped); one that wasn't is put back after.
+        if let currentMonitor, let windowRect, workspace != currentMonitor.visibleWorkspace, !isLeftMouseButtonDown {
             let windowTopLeftCorner = windowRect.topLeftCorner
             let xProportion = (windowTopLeftCorner.x - currentMonitor.visibleRect.topLeftX) / currentMonitor.visibleRect.width
             let yProportion = (windowTopLeftCorner.y - currentMonitor.visibleRect.topLeftY) / currentMonitor.visibleRect.height
