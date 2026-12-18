@@ -79,6 +79,7 @@ func quitAppIfCloseButtonClosedItsLastWindow(at point: Point) {
             let closed = windows.first { app.nativeWindowId(of: $0.windowId) == pressed.windowId }
             if closed?.lifeStatus == .alive { // still there: it asked something first, or wouldn't close
                 logAnimated("red button: window=\(pressed.windowId) of \(nsApp.localizedName ?? "?") still there after \(delay) s")
+                if nsApp.bundleIdentifier == unityEditorBundleId { quitHiddenUnityHubOnceEditorsAreGone() }
                 return
             }
             let others = windows.filter { $0 !== closed && !($0.parent is MacosPopupWindowsContainer) }
@@ -93,6 +94,31 @@ func quitAppIfCloseButtonClosedItsLastWindow(at point: Point) {
 }
 
 private let unityEditorBundleId = "com.unity3d.UnityEditor5.x"
+
+/// A Unity editor's red button on its main window quits the editor by itself (after asking about unsaved scenes), but
+/// Unity Hub, which hid itself when it opened the editor, stays running in the Dock. Once the last editor has gone,
+/// a Hub with no window showing is quit too.
+@MainActor
+private func quitHiddenUnityHubOnceEditorsAreGone() {
+    Task.startUnstructured { @MainActor in
+        for _ in 0 ..< 120 { // up to a minute, for a save dialog
+            if NSRunningApplication.runningApplications(withBundleIdentifier: unityEditorBundleId).isEmpty { break }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: unityEditorBundleId).isEmpty,
+              let hub = NSRunningApplication.runningApplications(withBundleIdentifier: "com.unity3d.unityhub").first
+        else { return }
+        let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        let isHubShowing = !hub.isHidden && onScreen.contains { info in
+            (info[kCGWindowOwnerPID as String] as? Int).map { pid_t($0) } == hub.processIdentifier &&
+                (info[kCGWindowLayer as String] as? Int) == 0 &&
+                ((info[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }?.height ?? 0) > 100
+        }
+        if isHubShowing { return }
+        logAnimated("red button: the last Unity editor has gone and Unity Hub shows no window; quitting it")
+        hub.terminate()
+    }
+}
 
 /// How far from its window's top corner a red button can be. Anywhere else a press isn't on one, and the window's app,
 /// which is busy with the press itself, isn't asked what's there.
