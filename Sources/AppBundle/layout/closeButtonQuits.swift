@@ -27,13 +27,22 @@ func quitAppIfCloseButtonClosedItsLastWindow(at point: Point) {
     guard let press = closeButtonUnderPress else { return }
     closeButtonUnderPress = nil
     // A click, not a press that slid off the button (which macOS takes as cancelled).
-    guard abs(press.at.x - point.x) + abs(press.at.y - point.y) < 6 else { return }
+    guard abs(press.at.x - point.x) + abs(press.at.y - point.y) < 6 else {
+        let moved = Int(abs(press.at.x - point.x) + abs(press.at.y - point.y))
+        if isAnimatedLogOn {
+            Task.startUnstructured { if await press.lookup.value != nil { logAnimated("red button: the press moved \(moved) pt before it was let go") } }
+        }
+        return
+    }
     Task.startUnstructured { @MainActor in
-        guard let pressed = await press.lookup.value,
-              let nsApp = NSRunningApplication(processIdentifier: pressed.pid), nsApp.activationPolicy == .regular,
+        guard let pressed = await press.lookup.value else { return }
+        guard let nsApp = NSRunningApplication(processIdentifier: pressed.pid), nsApp.activationPolicy == .regular,
               nsApp.bundleIdentifier != "com.apple.finder",
               let app = MacApp.allAppsMap[pressed.pid] ?? MacApp.allAppsMap.values.first(where: { $0.nsApp == nsApp })
-        else { return }
+        else {
+            logAnimated("red button: window=\(pressed.windowId) pid=\(pressed.pid) isn't an app that gets quit, or isn't tracked")
+            return
+        }
         // Looked at once the window has had time to go, and again a little later for an app that shuts a window with
         // an animation or opens another in its place (a tab coming forward).
         for delay in [0.6, 1.4] {
@@ -42,9 +51,15 @@ func quitAppIfCloseButtonClosedItsLastWindow(at point: Point) {
             try await app.refreshWindowsNow()
             let windows = MacWindow.allWindows.filter { $0.macApp === app && $0.lifeStatus != .dead }
             let closed = windows.first { app.nativeWindowId(of: $0.windowId) == pressed.windowId }
-            if closed?.lifeStatus == .alive { return } // still there: it asked something first, or wouldn't close
+            if closed?.lifeStatus == .alive { // still there: it asked something first, or wouldn't close
+                logAnimated("red button: window=\(pressed.windowId) of \(nsApp.localizedName ?? "?") still there after \(delay) s")
+                return
+            }
             let others = windows.filter { $0 !== closed && !($0.parent is MacosPopupWindowsContainer) }
-            if !others.isEmpty { return }
+            if !others.isEmpty {
+                logAnimated("red button: \(nsApp.localizedName ?? "?") still has " + others.map { "\($0.windowId) (\(type(of: $0.parent)), \($0.lifeStatus))" }.joined(separator: ", "))
+                return
+            }
         }
         logAnimated("red button: window=\(pressed.windowId) was the last of \(nsApp.localizedName ?? "?"); quitting it")
         nsApp.terminate()
