@@ -13,12 +13,26 @@ import Common
 
 /// Dock icons by app, as the Dock last reported them: the app's bundle, the icon's frame (from the top left), and
 /// whether the app is running (an app kept in the Dock has an icon when it isn't).
-private struct DockIcon: Sendable { let appUrl: URL; let frame: CGRect; let isRunning: Bool }
+private struct DockIcon: Sendable, Equatable { let appUrl: URL; let frame: CGRect; let isRunning: Bool }
 
 /// Which badge: the app, and which of its icons (0 for the first, 1 for a second copy's).
 private struct BadgeKey: Hashable { let appUrl: URL; let copy: Int }
 
-@MainActor private var badgeWindows: [BadgeKey: NSWindow] = [:]
+@MainActor private var badgeWindows: [BadgeKey: BadgeWindow] = [:]
+
+/// Everything the badges are made from, apart from which copies of an app are running.
+private struct BadgeInputs: Equatable {
+    let icons: [DockIcon]
+    let screens: [pid_t: Set<Int>]
+    let minimizedScreens: [pid_t: Set<Int>]
+    let letterSettings: [String: String]
+    let mainScreenHeight: CGFloat?
+    let knownPids: Set<pid_t>
+}
+
+/// What the badges now showing were made from, so a look at the Dock that finds nothing new ends there. nil when they
+/// have to be gone through again whatever it finds: an app has started or quit, or its icons and copies didn't match.
+@MainActor private var shownBadgeInputs: BadgeInputs? = nil
 @MainActor private var badgeUpdateTask: Task<(), any Error>? = nil
 @MainActor private var badgeTimer: Timer? = nil
 
@@ -29,13 +43,17 @@ func initDockBadges() {
     badgeTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
         Task.startUnstructured { @MainActor in scheduleDockBadgeUpdate(after: 0) }
     }
+    badgeTimer?.tolerance = 0.5 // it can wait for something else to wake the Mac
     let nc = NSWorkspace.shared.notificationCenter
     for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
                  NSWorkspace.activeSpaceDidChangeNotification]
     {
         // (An icon slides into place for about half a second when an app starts or quits.)
         nc.addObserver(forName: name, object: nil, queue: .main) { _ in
-            Task.startUnstructured { @MainActor in scheduleDockBadgeUpdate(after: 0.6) }
+            Task.startUnstructured { @MainActor in
+                shownBadgeInputs = nil
+                scheduleDockBadgeUpdate(after: 0.6)
+            }
         }
     }
     scheduleDockBadgeUpdate(after: 0)
@@ -61,12 +79,19 @@ private func updateDockBadges(_ icons: [DockIcon]?) {
         return
     }
     // The screens each running copy of an app has a window showing on, and those it has a minimised window for.
+    var numbers: [ObjectIdentifier: Int?] = [:]
+    func screenNumber(_ workspace: Workspace) -> Int? {
+        if let known = numbers[ObjectIdentifier(workspace)] { return known }
+        let number = workspace.workspaceMonitorInfo.monitorId_oneBased
+        numbers[ObjectIdentifier(workspace)] = .some(number)
+        return number
+    }
     var screens: [pid_t: Set<Int>] = [:]
     var minimizedScreens: [pid_t: Set<Int>] = [:]
     for window in macosMinimizedWindowsContainer.children.compactMap({ $0 as? MacWindow }) where window.lifeStatus == .alive {
         // Where it will come back to: its slot's screen if it was tiled, else where it was last laid out.
-        guard let number = (autolayoutHome(of: window) ?? window.lastAppliedLayoutPhysicalRect?.center.monitorApproximation.visibleWorkspace)?
-            .workspaceMonitorInfo.monitorId_oneBased
+        guard let home = autolayoutHome(of: window) ?? window.lastAppliedLayoutPhysicalRect?.center.monitorApproximation.visibleWorkspace,
+              let number = screenNumber(home)
         else { continue }
         minimizedScreens[window.macApp.pid, default: []].insert(number)
     }
@@ -77,17 +102,25 @@ private func updateDockBadges(_ icons: [DockIcon]?) {
         }
         guard !window.isHiddenInCorner,
               let workspace = window.nodeWorkspace, workspace.isVisible,
-              let number = workspace.workspaceMonitorInfo.monitorId_oneBased
+              let number = screenNumber(workspace)
         else { continue }
         screens[window.macApp.pid, default: []].insert(number)
     }
+    let letterSettings = dockLetterSettings()
+    let inputs = BadgeInputs(
+        icons: icons, screens: screens, minimizedScreens: minimizedScreens, letterSettings: letterSettings,
+        mainScreenHeight: NSScreen.screens.first?.frame.height, knownPids: Set(MacApp.allAppsMap.keys),
+    )
+    if inputs == shownBadgeInputs, badgeWindows.values.allSatisfy(\.isPlaced), letterBadgeWindows.values.allSatisfy(\.isPlaced) { return }
+    var isEveryCopyMatched = true
     var shown: Set<BadgeKey> = []
     var shownLetters: Set<BadgeKey> = []
     var livePids: Set<pid_t> = []
-    let letterSettings = dockLetterSettings()
     for (url, appIcons) in Dictionary(grouping: icons.filter(\.isRunning), by: \.appUrl) {
         let copies = runningCopies(of: url)
         livePids.formUnion(copies)
+        // (No copy at all is an icon kept for an app that has gone, as Unity Hub's is while an editor it started runs.)
+        if !copies.isEmpty, copies.count != appIcons.count { isEveryCopyMatched = false }
         for (index, icon) in appIcons.enumerated() {
             // Matched in order when there's an icon for every copy; when not (the Dock catching up with an app that
             // has just started or quit), every icon shows all the copies' screens until the next look.
@@ -117,6 +150,7 @@ private func updateDockBadges(_ icons: [DockIcon]?) {
         letterBadgeWindows[key] = nil
     }
     dataFolders = dataFolders.filter { livePids.contains($0.key) }
+    shownBadgeInputs = isEveryCopyMatched ? inputs : nil
 }
 
 /// The running copies of the app at `url` that have a Dock icon, the earliest started first. (A Unity editor's import
@@ -142,6 +176,7 @@ private func startTime(of app: NSRunningApplication) -> TimeInterval {
 
 @MainActor
 private func removeAllBadges() {
+    shownBadgeInputs = nil
     for badge in badgeWindows.values { badge.orderOut(nil) }
     badgeWindows = [:]
     for badge in letterBadgeWindows.values { badge.orderOut(nil) }
@@ -172,13 +207,13 @@ private func showBadge(_ numbers: [BadgeNumber], for icon: DockIcon, _ key: Badg
     // All of it faded, the pill too, when every number is: the app has nothing showing.
     let alpha: CGFloat = numbers.allSatisfy(\.isFaded) ? 0.45 : 1
     if badge.alphaValue != alpha { badge.alphaValue = alpha }
-    if badge.frame != frame { badge.setFrame(frame, display: true) }
+    badge.place(at: frame)
     if !badge.isVisible { badge.orderFrontRegardless() }
 }
 
 @MainActor
-private func makeBadgeWindow(_ view: NSView) -> NSWindow {
-    let window = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+private func makeBadgeWindow(_ view: NSView) -> BadgeWindow {
+    let window = BadgeWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.isOpaque = false
     window.backgroundColor = .clear
@@ -188,6 +223,25 @@ private func makeBadgeWindow(_ view: NSView) -> NSWindow {
     window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .transient]
     window.contentView = view
     return window
+}
+
+private final class BadgeWindow: NSWindow {
+    private var askedFrame: NSRect? = nil
+
+    /// The window server puts a window on whole points, and the Dock's icons are at fractions of one, so the frame asked
+    /// for is remembered: compared with where the window is, every look at the Dock would set it again.
+    func place(at frame: NSRect) {
+        if askedFrame == frame, isPlaced { return }
+        askedFrame = frame
+        setFrame(frame, display: true)
+    }
+
+    /// Showing, where it was last asked to be (macOS can have moved it, to another screen when one went away).
+    var isPlaced: Bool {
+        guard isVisible, let askedFrame else { return false }
+        return abs(frame.minX - askedFrame.minX) <= 1 && abs(frame.minY - askedFrame.minY) <= 1 &&
+            abs(frame.width - askedFrame.width) <= 1 && abs(frame.height - askedFrame.height) <= 1
+    }
 }
 
 /// The numbers joined by dots, a faded number (with the dot before it) in a fainter white. Not faded when they all are:
@@ -259,7 +313,7 @@ private func readDockIcons() -> [DockIcon]? {
 /// A letter for an icon, and the colour of the circle behind it.
 private struct DockLetter: Hashable { let text: String; let colour: NSColor }
 
-@MainActor private var letterBadgeWindows: [BadgeKey: NSWindow] = [:]
+@MainActor private var letterBadgeWindows: [BadgeKey: BadgeWindow] = [:]
 /// Each running copy's data folder ("" for none), read once from its arguments: they don't change while it runs.
 @MainActor private var dataFolders: [pid_t: String] = [:]
 private let defaultLetterColour: UInt32 = 0x3B82F6
@@ -345,7 +399,7 @@ private func showLetterBadge(_ letter: DockLetter, for icon: DockIcon, _ key: Ba
         view.letter = letter
         view.needsDisplay = true
     }
-    if badge.frame != frame { badge.setFrame(frame, display: true) }
+    badge.place(at: frame)
     if !badge.isVisible { badge.orderFrontRegardless() }
 }
 

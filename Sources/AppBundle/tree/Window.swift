@@ -86,7 +86,11 @@ extension Window {
     func bindAsFloatingWindow(to workspace: Workspace) -> BindingData? {
         // Frame animation patch: a window that was tiled leaves its tile for good, or a late look at where it should
         // be (FrameAnimator.checkLater) puts it back there, over the windows that took its place.
-        if parent is TilingContainer { (self as? MacWindow).map { $0.macApp.stopFrameAnimation($0.windowId) } }
+        if parent is TilingContainer, let window = self as? MacWindow {
+            window.macApp.stopFrameAnimation(window.windowId)
+            // Where it is is asked of its app this once: the window server can still have it where a resize stand-in hid it.
+            window.asksAppWhereItIsNext()
+        }
         return bind(to: workspace.floatingWindowsContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
     }
 

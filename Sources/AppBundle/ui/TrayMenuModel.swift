@@ -30,7 +30,9 @@ enum AxPermissionStatus: Equatable {
     // shows the screens themselves, numbered left to right. A screen's number never changes and there is never an
     // item that isn't a screen, whatever its workspace happens to be called.
     let screens: [(number: String, workspace: Workspace)] = sortedMonitors.enumerated().map { (String($0.offset + 1), $0.element.visibleWorkspace) }
-    TrayMenuModel.shared.trayText = (activeMode?.takeIf { $0 != mainModeId }?.first.map { "(\($0.uppercased())) " } ?? "") +
+    // Frame animation patch: each is set only if it's different. SwiftUI takes an equal value for a change too, and drew the
+    // menu bar item and built its menu again after every refresh.
+    let trayText = (activeMode?.takeIf { $0 != mainModeId }?.first.map { "(\($0.uppercased())) " } ?? "") +
         screens
         .map {
             let hasFullscreenWindows = $0.workspace.allLeafWindowsRecursive.contains { $0.isFullscreen }
@@ -38,7 +40,7 @@ enum AxPermissionStatus: Equatable {
             return ($0.workspace == focus.workspace && screens.count > 1 ? "*" : "") + name
         }
         .joined(separator: " │ ")
-    TrayMenuModel.shared.workspaces = screens.map { screen in
+    let workspaces = screens.map { screen in
         let apps = screen.workspace.allLeafWindowsRecursive.map { $0.app.name?.takeIf { !$0.isEmpty } }.filterNotNil().toSet()
         let dash = " - "
         let suffix = apps.isEmpty
@@ -68,7 +70,10 @@ enum AxPermissionStatus: Equatable {
     if let mode {
         items.insert(mode, at: 0)
     }
-    TrayMenuModel.shared.trayItems = items
+    let model = TrayMenuModel.shared
+    if model.trayText != trayText { model.trayText = trayText }
+    if model.workspaces != workspaces { model.workspaces = workspaces }
+    if model.trayItems != items { model.trayItems = items }
 }
 
 struct WorkspaceViewModel: Hashable {

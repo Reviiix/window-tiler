@@ -81,6 +81,9 @@ public func menuBar(viewModel: TrayMenuModel) -> some Scene { // todo should it 
 func openConfigButton(showShortcutGroup: Bool = false) -> some View {
     let editor = getTextEditorToOpenConfig()
     let button = Button("Open config in '\(editor.lastPathComponent)'") {
+        // Frame animation patch: the menu is only built again when what it shows changes, so the editor is looked up
+        // again when it's chosen.
+        let editor = getTextEditorToOpenConfig()
         let fallbackConfig: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: configDotfileName)
         switch findCustomConfigUrl() {
             case .file(let url):
