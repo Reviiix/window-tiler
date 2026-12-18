@@ -4,22 +4,37 @@ import Common
 // ---------- Frame animation patch: the red button quits an app with its last window ----------
 // Closing a window with its red button leaves its app running in plenty of cases: most Mac apps stay open with no
 // windows, and some (Electron apps like Slack and Claude, Fork) only hide the window. A click on a window's red button
-// that leaves its app with no window at all (none showing, minimised or in full screen) now quits the app, as if Quit
-// had been chosen: it can still ask about unsaved work. A window that doesn't close (a "save changes?" sheet) quits
-// nothing. Finder is left running, and with Window Tiler disabled the red button is macOS's alone.
+// that leaves its app with no window at all (none showing, minimised or in full screen), or that hides the whole app
+// (as Unity Hub's does), now quits the app, as if Quit had been chosen: it can still ask about unsaved work. A window
+// that doesn't close (a "save changes?" sheet) quits nothing. Finder is left running, Unity Hub too while a Unity
+// editor is open (quitting the Hub closes them), and with Window Tiler disabled the red button is macOS's alone.
 
-private struct PressedCloseButton: Sendable { let pid: pid_t; let windowId: UInt32 }
+struct PressedCloseButton: Sendable { let pid: pid_t; let windowId: UInt32 }
 
 /// The red button pressed by the mouse button that's down, found while it's still there: by the time the button is
 /// let go, the window may be gone.
 @MainActor private var closeButtonUnderPress: (at: Point, lookup: Task<PressedCloseButton?, Never>)? = nil
 
+/// Starts looking for a red button under a press the moment it arrives, from the event monitor itself: waiting for the
+/// main actor first, which can be busy with a refresh for a few hundred milliseconds, let a quick click close the
+/// window before anyone looked, and the app was left running.
+func startCloseButtonLookup(at point: Point, pressedAt: TimeInterval) -> Task<PressedCloseButton?, Never> {
+    let at = CGPoint(x: point.x, y: point.y)
+    return Task.detached {
+        let found = closeButton(at: at)
+        let late = Int((ProcessInfo.processInfo.systemUptime - pressedAt) * 1000)
+        if found != nil || late > 150 {
+            logAnimated("red button: lookup done \(late) ms after the press, found \(found.map { "window \($0.windowId)" } ?? "none")")
+        }
+        return found
+    }
+}
+
 @MainActor
-func noteMouseDownForCloseButton(at point: Point) {
+func noteMouseDownForCloseButton(at point: Point, lookup: Task<PressedCloseButton?, Never>) {
     closeButtonUnderPress = nil
     guard isAutolayoutOn, TrayMenuModel.shared.isEnabled else { return }
-    let at = CGPoint(x: point.x, y: point.y)
-    closeButtonUnderPress = (point, Task.detached { closeButton(at: at) })
+    closeButtonUnderPress = (point, lookup)
 }
 
 @MainActor
@@ -27,27 +42,87 @@ func quitAppIfCloseButtonClosedItsLastWindow(at point: Point) {
     guard let press = closeButtonUnderPress else { return }
     closeButtonUnderPress = nil
     // A click, not a press that slid off the button (which macOS takes as cancelled).
-    guard abs(press.at.x - point.x) + abs(press.at.y - point.y) < 6 else { return }
+    guard abs(press.at.x - point.x) + abs(press.at.y - point.y) < 6 else {
+        let moved = Int(abs(press.at.x - point.x) + abs(press.at.y - point.y))
+        if isAnimatedLogOn {
+            Task.startUnstructured { if await press.lookup.value != nil { logAnimated("red button: the press moved \(moved) pt before it was let go") } }
+        }
+        return
+    }
     Task.startUnstructured { @MainActor in
-        guard let pressed = await press.lookup.value,
-              let nsApp = NSRunningApplication(processIdentifier: pressed.pid), nsApp.activationPolicy == .regular,
+        guard let pressed = await press.lookup.value else { return }
+        guard let nsApp = NSRunningApplication(processIdentifier: pressed.pid), nsApp.activationPolicy == .regular,
               nsApp.bundleIdentifier != "com.apple.finder",
               let app = MacApp.allAppsMap[pressed.pid] ?? MacApp.allAppsMap.values.first(where: { $0.nsApp == nsApp })
-        else { return }
-        // Looked at once the window has had time to go, and again a little later for an app that shuts a window with
-        // an animation or opens another in its place (a tab coming forward).
-        for delay in [0.6, 1.4] {
-            try await Task.sleep(for: .milliseconds(Int(delay * 1000)))
+        else {
+            logAnimated("red button: window=\(pressed.windowId) pid=\(pressed.pid) isn't an app that gets quit, or isn't tracked")
+            return
+        }
+        // Looked at every 150 ms: quit once the window has gone and nothing has taken its place (another window, a tab
+        // coming forward) for 400 ms. A window still there after 1.5 s asked something first, or wouldn't close.
+        let start = ContinuousClock.now
+        var goneSince: ContinuousClock.Instant? = nil
+        while true {
+            try await Task.sleep(for: .milliseconds(150))
             guard TrayMenuModel.shared.isEnabled, !nsApp.isTerminated else { return }
+            // An app that hides itself instead of closing its last window (Unity Hub) is done with it too, except
+            // Unity Hub while an editor runs: quitting the Hub closes the editors it opened.
+            if nsApp.isHidden {
+                if nsApp.bundleIdentifier == "com.unity3d.unityhub",
+                   !NSRunningApplication.runningApplications(withBundleIdentifier: unityEditorBundleId).isEmpty
+                {
+                    logAnimated("red button: Unity Hub hid itself, but an editor is open, so it's left running")
+                    return
+                }
+                break
+            }
             try await app.refreshWindowsNow()
             let windows = MacWindow.allWindows.filter { $0.macApp === app && $0.lifeStatus != .dead }
             let closed = windows.first { app.nativeWindowId(of: $0.windowId) == pressed.windowId }
-            if closed?.lifeStatus == .alive { return } // still there: it asked something first, or wouldn't close
+            if closed?.lifeStatus == .alive {
+                if start.duration(to: .now) < .milliseconds(1500) { continue }
+                logAnimated("red button: window=\(pressed.windowId) of \(nsApp.localizedName ?? "?") still there after 1.5 s")
+                if nsApp.bundleIdentifier == unityEditorBundleId { quitHiddenUnityHubOnceEditorsAreGone() }
+                return
+            }
             let others = windows.filter { $0 !== closed && !($0.parent is MacosPopupWindowsContainer) }
-            if !others.isEmpty { return }
+            if !others.isEmpty {
+                logAnimated("red button: \(nsApp.localizedName ?? "?") still has " + others.map { "\($0.windowId) (\(type(of: $0.parent)), \($0.lifeStatus))" }.joined(separator: ", "))
+                return
+            }
+            let gone = goneSince ?? .now
+            goneSince = gone
+            if gone.duration(to: .now) >= .milliseconds(400) { break }
         }
         logAnimated("red button: window=\(pressed.windowId) was the last of \(nsApp.localizedName ?? "?"); quitting it")
         nsApp.terminate()
+    }
+}
+
+private let unityEditorBundleId = "com.unity3d.UnityEditor5.x"
+
+/// A Unity editor's red button on its main window quits the editor by itself (after asking about unsaved scenes), but
+/// Unity Hub, which hid itself when it opened the editor, stays running in the Dock. Once the last editor has gone,
+/// a Hub with no window showing is quit too.
+@MainActor
+private func quitHiddenUnityHubOnceEditorsAreGone() {
+    Task.startUnstructured { @MainActor in
+        for _ in 0 ..< 120 { // up to a minute, for a save dialog
+            if NSRunningApplication.runningApplications(withBundleIdentifier: unityEditorBundleId).isEmpty { break }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: unityEditorBundleId).isEmpty,
+              let hub = NSRunningApplication.runningApplications(withBundleIdentifier: "com.unity3d.unityhub").first
+        else { return }
+        let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        let isHubShowing = !hub.isHidden && onScreen.contains { info in
+            (info[kCGWindowOwnerPID as String] as? Int).map { pid_t($0) } == hub.processIdentifier &&
+                (info[kCGWindowLayer as String] as? Int) == 0 &&
+                ((info[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }?.height ?? 0) > 100
+        }
+        if isHubShowing { return }
+        logAnimated("red button: the last Unity editor has gone and Unity Hub shows no window; quitting it")
+        hub.terminate()
     }
 }
 

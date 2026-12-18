@@ -73,11 +73,12 @@ enum GlobalObserver {
         }
 
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { event in // frame animation patch
-            let timestamp = event.timestamp
+            let timestamp = event.timestamp, location = mouseLocation
+            let closeButtonLookup = startCloseButtonLookup(at: location, pressedAt: timestamp)
             Task.startUnstructured { @MainActor in
                 lastLeftMouseDownLocation = mouseLocation
                 lastLeftMouseDownTimestamp = timestamp
-                noteMouseDownForCloseButton(at: mouseLocation)
+                noteMouseDownForCloseButton(at: location, lookup: closeButtonLookup)
                 noteFloatingWindowsAtMouseDown()
             }
         }
