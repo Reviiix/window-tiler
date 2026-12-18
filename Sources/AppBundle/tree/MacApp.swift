@@ -491,16 +491,11 @@ final class MacApp: AbstractApp {
                 if didListAxWindows && !experimentalNativeTabs && !nsApp.isHidden {
                     let unlisted = aliveOrInvisible.keys.filter { !aliveWindowIds.contains($0) }
                     if !unlisted.isEmpty {
-                        let onScreen = Set(((CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]) ?? [])
-                            .compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value })
-                        // The Space each display is showing (one for all of them unless "Displays have separate
-                        // Spaces" is on, when the active one alone would miss the other displays' windows).
-                        let managed = (CGSCopyManagedDisplaySpaces(CGSMainConnectionID())?.takeRetainedValue() as? [[String: Any]]) ?? []
-                        var shownSpaces = Set(managed.compactMap { ($0["Current Space"] as? [String: Any])?["id64"] as? Int })
-                        if shownSpaces.isEmpty { shownSpaces = [CGSGetActiveSpace(CGSMainConnectionID())] }
-                        for id in unlisted where !onScreen.contains(id) {
-                            let spaces = (CGSCopySpacesForWindows(CGSMainConnectionID(), 7, [id] as CFArray)?.takeRetainedValue() as? [Int]) ?? []
-                            if shownSpaces.isDisjoint(with: spaces) { continue }
+                        // (Asked on Window Tiler's own window server connection: this is the app's thread, not the
+                        // main one; see windowServer.swift.)
+                        let shownSpaces = windowServerShownSpaces()
+                        for id in unlisted where isWindowServerOrderedIn(id) == false {
+                            if shownSpaces.isDisjoint(with: windowServerSpaces(id)) { continue }
                             guard let ax = aliveOrInvisible[id]?.ax else { continue }
                             // Only a window that says it's neither: one that doesn't answer in time is kept.
                             let (isMinimized, isFullscreen) = ax.getMultiple(Ax.minimizedAttr, Ax.isFullscreenAttr)
@@ -518,8 +513,7 @@ final class MacApp: AbstractApp {
                 // listed by their app and are on no Space at all. They're invisible: no tile, but kept in the tree.
                 if !experimentalNativeTabs && didListAxWindows && !nsApp.isHidden {
                     for id in statuses.keys where !aliveWindowIds.contains(id) {
-                        let spaces = (CGSCopySpacesForWindows(CGSMainConnectionID(), 7, [id] as CFArray)?.takeRetainedValue() as? [Int]) ?? []
-                        guard spaces.isEmpty, let ax = aliveOrInvisible[id]?.ax else { continue }
+                        guard windowServerSpaces(id).isEmpty, let ax = aliveOrInvisible[id]?.ax else { continue }
                         if ax.getIndividual(Ax.minimizedAttr).valueOrNil == true { continue }
                         statuses[id] = .invisible
                     }
@@ -2027,21 +2021,6 @@ private extension Rect {
         }
         return visible >= area / 2
     }
-}
-
-// Frame animation patch: private window server calls for the ghost window check in refreshAndGetAliveWindowIds.
-@_silgen_name("CGSMainConnectionID") private func CGSMainConnectionID() -> Int32
-@_silgen_name("CGSGetActiveSpace") private func CGSGetActiveSpace(_ cid: Int32) -> Int
-@_silgen_name("CGSCopyManagedDisplaySpaces") private func CGSCopyManagedDisplaySpaces(_ cid: Int32) -> Unmanaged<CFArray>?
-@_silgen_name("CGSCopySpacesForWindows") private func CGSCopySpacesForWindows(_ cid: Int32, _ mask: Int32, _ wids: CFArray) -> Unmanaged<CFArray>?
-@_silgen_name("CGSGetWindowBounds") private func CGSGetWindowBounds(_ cid: Int32, _ wid: UInt32, _ rect: UnsafeMutablePointer<CGRect>) -> Int32
-
-/// Frame animation patch: where the window server has a window right now, without asking its app (about 15
-/// microseconds; a write to the app is milliseconds and makes it lay out again). nil if the window is gone.
-func windowServerRect(_ id: UInt32) -> Rect? {
-    var bounds = CGRect.zero
-    guard CGSGetWindowBounds(CGSMainConnectionID(), id, &bounds) == 0, bounds.width > 0, bounds.height > 0 else { return nil }
-    return Rect(topLeftX: bounds.minX, topLeftY: bounds.minY, width: bounds.width, height: bounds.height)
 }
 
 extension Rect {
