@@ -58,10 +58,12 @@ func quitAppIfCloseButtonClosedItsLastWindow(at point: Point) {
             logAnimated("red button: window=\(pressed.windowId) pid=\(pressed.pid) isn't an app that gets quit, or isn't tracked")
             return
         }
-        // Looked at once the window has had time to go, and again a little later for an app that shuts a window with
-        // an animation or opens another in its place (a tab coming forward).
-        for delay in [0.6, 1.4] {
-            try await Task.sleep(for: .milliseconds(Int(delay * 1000)))
+        // Looked at every 150 ms: quit once the window has gone and nothing has taken its place (another window, a tab
+        // coming forward) for 400 ms. A window still there after 1.5 s asked something first, or wouldn't close.
+        let start = ContinuousClock.now
+        var goneSince: ContinuousClock.Instant? = nil
+        while true {
+            try await Task.sleep(for: .milliseconds(150))
             guard TrayMenuModel.shared.isEnabled, !nsApp.isTerminated else { return }
             // An app that hides itself instead of closing its last window (Unity Hub) is done with it too, except
             // Unity Hub while an editor runs: quitting the Hub closes the editors it opened.
@@ -77,8 +79,9 @@ func quitAppIfCloseButtonClosedItsLastWindow(at point: Point) {
             try await app.refreshWindowsNow()
             let windows = MacWindow.allWindows.filter { $0.macApp === app && $0.lifeStatus != .dead }
             let closed = windows.first { app.nativeWindowId(of: $0.windowId) == pressed.windowId }
-            if closed?.lifeStatus == .alive { // still there: it asked something first, or wouldn't close
-                logAnimated("red button: window=\(pressed.windowId) of \(nsApp.localizedName ?? "?") still there after \(delay) s")
+            if closed?.lifeStatus == .alive {
+                if start.duration(to: .now) < .milliseconds(1500) { continue }
+                logAnimated("red button: window=\(pressed.windowId) of \(nsApp.localizedName ?? "?") still there after 1.5 s")
                 if nsApp.bundleIdentifier == unityEditorBundleId { quitHiddenUnityHubOnceEditorsAreGone() }
                 return
             }
@@ -87,6 +90,9 @@ func quitAppIfCloseButtonClosedItsLastWindow(at point: Point) {
                 logAnimated("red button: \(nsApp.localizedName ?? "?") still has " + others.map { "\($0.windowId) (\(type(of: $0.parent)), \($0.lifeStatus))" }.joined(separator: ", "))
                 return
             }
+            let gone = goneSince ?? .now
+            goneSince = gone
+            if gone.duration(to: .now) >= .milliseconds(400) { break }
         }
         logAnimated("red button: window=\(pressed.windowId) was the last of \(nsApp.localizedName ?? "?"); quitting it")
         nsApp.terminate()
