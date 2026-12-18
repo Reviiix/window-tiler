@@ -33,8 +33,17 @@ private struct BadgeInputs: Equatable {
 /// What the badges now showing were made from, so a look at the Dock that finds nothing new ends there. nil when they
 /// have to be gone through again whatever it finds: an app has started or quit, or its icons and copies didn't match.
 @MainActor private var shownBadgeInputs: BadgeInputs? = nil
-@MainActor private var badgeUpdateTask: Task<(), any Error>? = nil
 @MainActor private var badgeTimer: Timer? = nil
+
+// One look at the Dock at a time. A look asked for while one is waiting keeps the earlier time, so a stream of
+// refreshes (a window being dragged) can't keep putting it off; one asked for during a look comes straight after it.
+@MainActor private var dockLookWait: Task<(), any Error>? = nil
+@MainActor private var nextDockLook: ContinuousClock.Instant? = nil
+@MainActor private var isLookingAtDock = false
+/// The Dock's icons at the last look, to see whether they're moving.
+@MainActor private var lastDockIcons: [DockIcon]?? = nil
+/// Until when the Dock is looked at every frame, so the badges move with its icons as they slide.
+@MainActor private var followDockUntil: ContinuousClock.Instant = .now
 
 @MainActor
 func initDockBadges() {
@@ -48,11 +57,12 @@ func initDockBadges() {
     for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
                  NSWorkspace.activeSpaceDidChangeNotification]
     {
-        // (An icon slides into place for about half a second when an app starts or quits.)
+        // When an app quits, the Dock waits about half a second, then slides the icons after it along for another
+        // half: the badges follow them all the way rather than jumping once they've stopped.
         nc.addObserver(forName: name, object: nil, queue: .main) { _ in
             Task.startUnstructured { @MainActor in
                 shownBadgeInputs = nil
-                scheduleDockBadgeUpdate(after: 0.6)
+                followDock(for: .milliseconds(1500))
             }
         }
     }
@@ -62,13 +72,46 @@ func initDockBadges() {
 /// Called after every refresh: windows moved, opened, closed or were minimised.
 @MainActor
 func scheduleDockBadgeUpdate(after delay: TimeInterval = 0.15) {
-    badgeUpdateTask?.cancel()
-    badgeUpdateTask = Task.startUnstructured { @MainActor in
-        if delay > 0 { try await Task.sleep(for: .milliseconds(Int(delay * 1000))) }
-        try checkCancellation(.cancellable)
-        let icons = await Task.detached(operation: { readDockIcons() }).value
-        try checkCancellation(.cancellable)
+    lookAtDock(at: .now + .milliseconds(Int(delay * 1000)))
+}
+
+@MainActor
+private func followDock(for duration: Duration) {
+    followDockUntil = max(followDockUntil, .now + duration)
+    lookAtDock(at: .now)
+}
+
+@MainActor
+private func lookAtDock(at time: ContinuousClock.Instant) {
+    if let nextDockLook, nextDockLook <= time { return }
+    nextDockLook = time
+    if isLookingAtDock { return } // it looks again when it's done
+    dockLookWait?.cancel()
+    dockLookWait = Task.startUnstructured { @MainActor in
+        try await Task.sleep(until: time, clock: .continuous)
+        try Task.checkCancellation()
+        nextDockLook = nil
+        isLookingAtDock = true
+        let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first
+        let icons: [DockIcon]? = if let dock, isDockShowing(dock) {
+            await Task.detached(operation: { readDockIcons(dock.processIdentifier) }).value
+        } else {
+            nil
+        }
         updateDockBadges(icons)
+        isLookingAtDock = false
+        let now = ContinuousClock.now
+        // Icons that moved since the last look are probably still sliding: keep up with them until they stop.
+        if lastDockIcons.map({ $0 != icons }) ?? true {
+            lastDockIcons = .some(icons)
+            followDockUntil = max(followDockUntil, now + .milliseconds(250))
+        }
+        if let next = nextDockLook {
+            nextDockLook = nil
+            lookAtDock(at: now < followDockUntil ? min(next, now + .milliseconds(16)) : next)
+        } else if now < followDockUntil {
+            lookAtDock(at: now + .milliseconds(16))
+        }
     }
 }
 
@@ -271,16 +314,29 @@ private final class BadgeWindow: NSWindow {
     }
 }
 
-/// The Dock's app icons, or nil when the Dock isn't showing (an app in macOS full screen, or the Dock hidden).
-private func readDockIcons() -> [DockIcon]? {
-    guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { return nil }
+/// Whether the Dock is showing (not while an app is in macOS full screen, or the Dock is hidden), as of at most a
+/// quarter of a second ago: while the badges follow the icons, it isn't asked every frame.
+@MainActor private var dockShowing: (isShowing: Bool, at: ContinuousClock.Instant)? = nil
+
+/// Asked on the main thread: off it, the window list waits for Window Tiler's own drawing to reach the window server
+/// while holding the connection that drawing needs, and the two held each other up for half a second (a stand-in
+/// sliding as the Dock list was read), with every badge and animation stuck meanwhile.
+@MainActor
+private func isDockShowing(_ dock: NSRunningApplication) -> Bool {
+    let now = ContinuousClock.now
+    if let dockShowing, now - dockShowing.at < .milliseconds(250) { return dockShowing.isShowing }
     // Shown only when the Dock's own window is on screen.
     let dockWindowLevel = Int(CGWindowLevelForKey(.dockWindow))
     let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
-    guard onScreen.contains(where: { ($0[kCGWindowOwnerPID as String] as? Int).map(pid_t.init) == dock.processIdentifier &&
+    let isShowing = onScreen.contains(where: { ($0[kCGWindowOwnerPID as String] as? Int).map(pid_t.init) == dock.processIdentifier &&
         ($0[kCGWindowLayer as String] as? Int) == dockWindowLevel })
-    else { return nil }
-    let app = AXUIElementCreateApplication(dock.processIdentifier)
+    dockShowing = (isShowing, now)
+    return isShowing
+}
+
+/// The Dock's app icons, as its accessibility tree has them.
+private func readDockIcons(_ dock: pid_t) -> [DockIcon] {
+    let app = AXUIElementCreateApplication(dock)
     AXUIElementSetMessagingTimeout(app, 0.5)
     func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
