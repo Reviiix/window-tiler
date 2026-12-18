@@ -1048,8 +1048,17 @@ final class WindowLeastSizes: @unchecked Sendable {
     static let shared = WindowLeastSizes()
     private let lock = NSLock()
     private var sizes: [UInt64: CGSize] = [:]
+    /// Width over height, for the windows that keep theirs whatever size they're given (a QuickTime video).
+    private var proportions: [UInt64: CGFloat] = [:]
 
     private static func key(_ pid: pid_t, _ id: UInt32) -> UInt64 { UInt64(UInt32(bitPattern: pid)) << 32 | UInt64(id) }
+
+    func lockedProportions(pid: pid_t, id: UInt32) -> CGFloat? { lock.withLock { proportions[Self.key(pid, id)] } }
+
+    func noteLockedProportions(pid: pid_t, id: UInt32, _ value: CGFloat?) {
+        lock.withLock { proportions[Self.key(pid, id)] = value }
+        logAnimated("locked proportions window=\(id) pid=\(pid): \(value.map { "\($0)" } ?? "none")")
+    }
 
     /// A zero width or height: no limit known that way.
     func get(pid: pid_t, id: UInt32) -> CGSize { lock.withLock { sizes[Self.key(pid, id)] ?? .zero } }
@@ -1065,7 +1074,12 @@ final class WindowLeastSizes: @unchecked Sendable {
         }
     }
 
-    func forget(pid: pid_t, id: UInt32) { lock.withLock { sizes[Self.key(pid, id)] = nil } }
+    func forget(pid: pid_t, id: UInt32) {
+        lock.withLock {
+            sizes[Self.key(pid, id)] = nil
+            proportions[Self.key(pid, id)] = nil
+        }
+    }
 
     /// `new` takes over what's known of `old`, unless it has a limit of its own or is smaller than that right now.
     func inherit(pid: pid_t, from old: UInt32, to new: UInt32, ifAtLeast shown: CGSize) {
@@ -1789,7 +1803,27 @@ final class FrameAnimator {
             // down, and only in the direction it's short in (the other way it would dip for nothing): one that's
             // too big has a minimum size, and shrinking it first would only make it flicker.
             let isTooNarrow = actual.width < target.width - 24, isTooShort = actual.height < target.height - 24
-            if isTooNarrow || isTooShort {
+            let known = WindowLeastSizes.shared.lockedProportions(pid: self.pid, id: id)
+            if let known, !actual.hasProportions(known) {
+                // It has shown another shape since (another video in the same window).
+                WindowLeastSizes.shared.noteLockedProportions(pid: self.pid, id: id, nil)
+            }
+            if chain.corrections == 0, known == nil, isTooNarrow != isTooShort,
+               abs(isTooNarrow ? actual.height - target.height : actual.width - target.width) <= 4
+            {
+                // It fills its tile one way and stops short the other, as a window that keeps its proportions does (a
+                // QuickTime video). Asked for a size that's smaller both ways, such a window keeps its shape; one that
+                // was only cut down, or is at its largest, doesn't. The layout is told, and gives it a tile of that
+                // shape where it can. (It's also the different size that gets an app to listen, see above.)
+                window.set(Ax.sizeAttr, CGSize(width: max(100, (isTooNarrow ? target.width : actual.width) - 60),
+                                               height: max(100, (isTooShort ? target.height : actual.height) - 60)))
+                if let probed = getAxRect(window: window), abs(probed.width - actual.width) > 8, abs(probed.height - actual.height) > 8,
+                   probed.hasProportions(actual.width / actual.height)
+                {
+                    WindowLeastSizes.shared.noteLockedProportions(pid: self.pid, id: id, actual.width / actual.height)
+                    Task { @MainActor in scheduleCancellableCompleteRefreshSession(.ax("windowLockedProportions")) }
+                }
+            } else if isTooNarrow || isTooShort {
                 window.set(Ax.sizeAttr, CGSize(width: isTooNarrow ? max(100, target.width - 60) : actual.width,
                                                height: isTooShort ? max(100, target.height - 60) : actual.height))
             }

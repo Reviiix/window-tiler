@@ -1,12 +1,15 @@
 import Common
 
-@MainActor func normalizeLayoutReason() async throws {
+/// `notAnswering`: frame animation patch. The apps that have just let a question of this refresh time out (a Unity editor
+/// compiling). They aren't asked again: their windows are taken to be as they were, which is what another timeout would
+/// come to, a second each later, with every screen's layout waiting for it.
+@MainActor func normalizeLayoutReason(notAnswering: Set<MacApp>) async throws {
     for workspace in Workspace.all {
         let windows: [Window] = workspace.allLeafWindowsRecursive
-        try await _normalizeLayoutReason(windows.map { ($0, workspace) })
+        try await _normalizeLayoutReason(windows.map { ($0, workspace) }, notAnswering: notAnswering)
     }
-    try await _normalizeLayoutReason(minimizedWindowsWithHome())
-    try await validateStillPopups()
+    try await _normalizeLayoutReason(minimizedWindowsWithHome(), notAnswering: notAnswering)
+    try await validateStillPopups(notAnswering: notAnswering)
 }
 
 /// Frame animation patch: the same for the windows of one app, which only has to wait for that app to answer (see
@@ -27,9 +30,10 @@ import Common
         .map { ($0, autolayoutHome(of: $0) ?? globalFocus.workspace) }
 }
 
-@MainActor private func validateStillPopups() async throws {
+@MainActor private func validateStillPopups(notAnswering: Set<MacApp>) async throws {
     for node in macosPopupWindowsContainer.children {
         let popup = (node as! MacWindow)
+        if notAnswering.contains(popup.macApp) { continue } // frame animation patch
         let windowLevel = try await popup.getWindowLevel(.cancellable)
         if try await popup.isWindowHeuristic(windowLevel, .cancellable) == .succ(true) {
             if case .succ = try await popup.relayoutWindow(on: globalFocus.workspace, .cancellable) {
@@ -39,10 +43,13 @@ import Common
     }
 }
 
-@MainActor private func _normalizeLayoutReason(_ windows: [(Window, Workspace)]) async throws {
+@MainActor private func _normalizeLayoutReason(_ windows: [(Window, Workspace)], notAnswering: Set<MacApp> = []) async throws {
     if windows.isEmpty { return }
     let cm = CancellationMode.cancellable
-    let states = try await windows.map(\.0).mapConcurrentlyOnMain(cm) { try await $0.getMacosWindowNativeState(cm) }
+    let states = try await windows.map(\.0).mapConcurrentlyOnMain(cm) { window in
+        if let window = window as? MacWindow, notAnswering.contains(window.macApp) { return window.lastKnownNativeState }
+        return try await window.getMacosWindowNativeState(cm)
+    }
     for ((window, workspace), state) in zip(windows, states) {
         let isMacosFullscreen = state == .nativeFullscreen
         let isMacosMinimized = state == .nativeMinimized

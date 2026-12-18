@@ -26,6 +26,7 @@ var experimentalNativeTabs: Bool { unsafe _experimentalNativeTabs == true }
 
         startUnixSocketServer()
         GlobalObserver.initObserver()
+        initRunningAppsObserver() // frame animation patch
         initDockBadges() // frame animation patch
         initDockCommandClick() // frame animation patch
         Workspace.garbageCollectUnusedWorkspaces() // init workspaces

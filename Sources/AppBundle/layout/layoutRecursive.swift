@@ -31,7 +31,12 @@ extension TreeNode {
                 let windows = container.children.filterIsInstance(of: Window.self)
                 // todo make it parallel among different workspaces. Get rid of 'try await'
                 let cm = CancellationMode.cancellable
-                let rects = try await windows.mapConcurrentlyOnMain(cm) { try await $0.getAxRect(cm) } // Probably not idempotent
+                let rects = try await windows.mapConcurrentlyOnMain(cm) { window in // Probably not idempotent
+                    // Frame animation patch: not asked of its app, which can be busy for a second (a Unity editor's
+                    // progress window) with the screens after this one waiting to be laid out.
+                    if let window = window as? MacWindow { return try await window.getRectWithoutWaiting(cm) }
+                    return try await window.getAxRect(cm)
+                }
                 for (window, windowRect) in zip(windows, rects) {
                     window.lastAppliedLayoutPhysicalRect = nil
                     window.lastAppliedLayoutVirtualRect = nil
@@ -46,6 +51,9 @@ extension TreeNode {
                 }
                 if window.windowId != currentlyManipulatedWithMouseWindowId {
                     lastAppliedLayoutVirtualRect = virtual
+                    // Frame animation patch: a window that keeps its proportions is asked for what it will take.
+                    let physicalRect = window.lockedProportions.map { physicalRect.fitted(to: $0) } ?? physicalRect
+                    let (width, height) = (physicalRect.width, physicalRect.height)
                     if window.isFullscreen && window == context.workspace.rootTilingContainer.mostRecentWindowRecursive {
                         lastAppliedLayoutPhysicalRect = nil
                         window.layoutFullscreen(context)
@@ -98,7 +106,10 @@ extension Window {
     fileprivate func layoutFloatingWindow(_ context: LayoutContext, _ windowRect: Rect?) {
         let workspace = context.workspace
         let currentMonitor = windowRect?.center.monitorApproximation
-        if let currentMonitor, let windowRect, workspace != currentMonitor.visibleWorkspace {
+        // Frame animation patch: not while the mouse button is down, when it can be being carried to another screen (and
+        // with a quick drag trail the pointer). It joins that screen's workspace while it's carried (moveFloatingWindow)
+        // or when it's dropped (keepFloatingWindowsWhereTheyWereDropped); one that wasn't is put back after.
+        if let currentMonitor, let windowRect, workspace != currentMonitor.visibleWorkspace, !isLeftMouseButtonDown {
             let windowTopLeftCorner = windowRect.topLeftCorner
             let xProportion = (windowTopLeftCorner.x - currentMonitor.visibleRect.topLeftX) / currentMonitor.visibleRect.width
             let yProportion = (windowTopLeftCorner.y - currentMonitor.visibleRect.topLeftY) / currentMonitor.visibleRect.height
@@ -148,7 +159,7 @@ extension TilingContainer {
         for child in inhabitedChildren { child.setWeight(orientation, child.getWeight(orientation) + delta) }
         let rawGap = context.resolvedGaps.inner.get(orientation).toDouble()
         // Frame animation patch: the room each child gets. Its weight, unless a window can't be that small.
-        let sizes = fittedSizes(inhabitedChildren, rawGap: rawGap)
+        let sizes = fittedSizes(inhabitedChildren, rawGap: rawGap, across: orientation == .h ? height : width)
         let pass = (getUserData(key: tilesPassKey) ?? 0) + 1
         putUserData(key: tilesPassKey, data: pass)
         for (i, child) in inhabitedChildren.enumerated() {
@@ -180,14 +191,27 @@ extension TilingContainer {
     /// shown it can't be as small as its share (WindowLeastSizes) given what it needs, taken from the others in
     /// proportion to what they can spare. The weights themselves are left alone, so the shape is as it was once that
     /// window has gone (until a divider is moved by hand: that starts from the shares as shown, see `fittedShareKey`).
+    /// A window that keeps its proportions is then given the share that makes its tile that shape (`across`: the
+    /// tiles' size the other way), see `sharesForLockedProportions`.
     @MainActor
-    private func fittedSizes(_ children: [TreeNode], rawGap: CGFloat) -> [CGFloat] {
-        var sizes = children.map { $0.getWeight(orientation) }
+    private func fittedSizes(_ children: [TreeNode], rawGap: CGFloat, across: CGFloat) -> [CGFloat] {
+        let sizes = children.map { $0.getWeight(orientation) }
         guard isAutolayoutOn, children.count > 1 else { return sizes }
+        func share(_ i: Int, _ own: CGFloat) -> CGFloat {
+            own + rawGap - (i == 0 ? rawGap / 2 : 0) - (i == children.count - 1 ? rawGap / 2 : 0)
+        }
         let least: [CGFloat] = children.enumerated().map { i, child in
             let own = child.leastSize(orientation, rawGap: rawGap)
-            return own > 0 ? own + rawGap - (i == 0 ? rawGap / 2 : 0) - (i == children.count - 1 ? rawGap / 2 : 0) : 0
+            return own > 0 ? share(i, own) : 0
         }
+        let wanted: [CGFloat?] = children.enumerated().map { i, child in
+            (child as? Window)?.lockedProportions.map { share(i, orientation == .h ? across * $0 : across / $0) }
+        }
+        return sharesForLockedProportions(sharesForLeastSizes(sizes, least: least), least: least, wanted: wanted)
+    }
+
+    private func sharesForLeastSizes(_ shares: [CGFloat], least: [CGFloat]) -> [CGFloat] {
+        var sizes = shares
         let deficit = zip(sizes, least).reduce(CGFloat(0)) { $0 + max(0, $1.1 - $1.0) }
         guard deficit > 0.5 else { return sizes }
         let spare = zip(sizes, least).map { size, least in least > size ? 0 : max(0, size - max(least, leastSizeOfAnyWindow)) }
@@ -247,6 +271,40 @@ let tilesPassKey = TreeNodeLocal<Int>()
 
 /// Frame animation patch: what a window with no known limit is left with, at least, when a neighbour needs room.
 private let leastSizeOfAnyWindow: CGFloat = 160
+
+/// Frame animation patch: gives the windows that keep their proportions the share that makes their tile that shape
+/// (`wanted`, nil for the others), so a video leaves no gap beside it. The other windows make up the difference in
+/// proportion to their shares. If that would take more than half of one's share, or less than it needs, the shares stay
+/// as they are and the video has a gap.
+func sharesForLockedProportions(_ shares: [CGFloat], least: [CGFloat], wanted: [CGFloat?]) -> [CGFloat] {
+    let others = shares.indices.filter { wanted[$0] == nil }
+    let room = others.reduce(CGFloat(0)) { $0 + shares[$1] }
+    let difference = zip(wanted, shares).reduce(CGFloat(0)) { $0 + ($1.0 ?? $1.1) - $1.1 }
+    guard others.count < shares.count, room > 0 else { return shares }
+    let scale = (room - difference) / room
+    guard scale >= 0.5, others.allSatisfy({ scale >= 1 || shares[$0] * scale >= max(least[$0], leastSizeOfAnyWindow) }) else { return shares }
+    return shares.indices.map { wanted[$0] ?? shares[$0] * scale }
+}
+
+/// Frame animation patch: for the windows that keep their proportions.
+extension Rect {
+    /// Within 1 % (a point either way on a small window).
+    func hasProportions(_ proportions: CGFloat) -> Bool { height > 0 && abs(width / height / proportions - 1) <= 0.01 }
+
+    /// The largest rect of these proportions (width over height) that fits in this one, in its top left corner.
+    func fitted(to proportions: CGFloat) -> Rect {
+        Rect(topLeftX: topLeftX, topLeftY: topLeftY, width: min(width, height * proportions), height: min(height, width / proportions))
+    }
+}
+
+extension Window {
+    /// Frame animation patch: width over height, if the window has shown that it keeps them (WindowLeastSizes).
+    @MainActor
+    fileprivate var lockedProportions: CGFloat? {
+        guard isAutolayoutOn, let window = self as? MacWindow, let nativeId = window.macApp.nativeWindowId(of: windowId) else { return nil }
+        return WindowLeastSizes.shared.lockedProportions(pid: window.macApp.pid, id: nativeId)
+    }
+}
 
 extension TreeNode {
     /// Frame animation patch: the least room this node's windows have shown they need along `orientation`, without
