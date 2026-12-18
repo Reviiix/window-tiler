@@ -78,6 +78,7 @@ enum GlobalObserver {
                 lastLeftMouseDownLocation = mouseLocation
                 lastLeftMouseDownTimestamp = timestamp
                 noteMouseDownForCloseButton(at: mouseLocation)
+                noteFloatingWindowsAtMouseDown()
             }
         }
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { event in
@@ -88,6 +89,7 @@ enum GlobalObserver {
             //  The end of the callback calls refreshSession
             Task.startUnstructured { @MainActor in
                 lastLeftMouseUp = (CFAbsoluteTimeGetCurrent(), mouseLocation) // frame animation patch
+                keepFloatingWindowsWhereTheyWereDropped() // frame animation patch
                 restoreMinimizedWindowAfterDockClick(at: mouseLocation, heldFor: timestamp - lastLeftMouseDownTimestamp, modifiers: modifiers) // frame animation patch
                 fillScreenAfterTitleBarDoubleClick(at: mouseLocation, clickCount: clickCount, modifiers: modifiers) // frame animation patch
                 quitAppIfCloseButtonClosedItsLastWindow(at: mouseLocation) // frame animation patch
