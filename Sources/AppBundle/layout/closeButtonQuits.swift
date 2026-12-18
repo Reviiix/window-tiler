@@ -8,18 +8,32 @@ import Common
 // had been chosen: it can still ask about unsaved work. A window that doesn't close (a "save changes?" sheet) quits
 // nothing. Finder is left running, and with Window Tiler disabled the red button is macOS's alone.
 
-private struct PressedCloseButton: Sendable { let pid: pid_t; let windowId: UInt32 }
+struct PressedCloseButton: Sendable { let pid: pid_t; let windowId: UInt32 }
 
 /// The red button pressed by the mouse button that's down, found while it's still there: by the time the button is
 /// let go, the window may be gone.
 @MainActor private var closeButtonUnderPress: (at: Point, lookup: Task<PressedCloseButton?, Never>)? = nil
 
+/// Starts looking for a red button under a press the moment it arrives, from the event monitor itself: waiting for the
+/// main actor first, which can be busy with a refresh for a few hundred milliseconds, let a quick click close the
+/// window before anyone looked, and the app was left running.
+func startCloseButtonLookup(at point: Point, pressedAt: TimeInterval) -> Task<PressedCloseButton?, Never> {
+    let at = CGPoint(x: point.x, y: point.y)
+    return Task.detached {
+        let found = closeButton(at: at)
+        let late = Int((ProcessInfo.processInfo.systemUptime - pressedAt) * 1000)
+        if found != nil || late > 150 {
+            logAnimated("red button: lookup done \(late) ms after the press, found \(found.map { "window \($0.windowId)" } ?? "none")")
+        }
+        return found
+    }
+}
+
 @MainActor
-func noteMouseDownForCloseButton(at point: Point) {
+func noteMouseDownForCloseButton(at point: Point, lookup: Task<PressedCloseButton?, Never>) {
     closeButtonUnderPress = nil
     guard isAutolayoutOn, TrayMenuModel.shared.isEnabled else { return }
-    let at = CGPoint(x: point.x, y: point.y)
-    closeButtonUnderPress = (point, Task.detached { closeButton(at: at) })
+    closeButtonUnderPress = (point, lookup)
 }
 
 @MainActor
