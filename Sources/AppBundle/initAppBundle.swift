@@ -29,6 +29,7 @@ var experimentalNativeTabs: Bool { unsafe _experimentalNativeTabs == true }
         initRunningAppsObserver() // frame animation patch
         initDockBadges() // frame animation patch
         initDockCommandClick() // frame animation patch
+        initCloseButtonTap() // frame animation patch
         Workspace.garbageCollectUnusedWorkspaces() // init workspaces
         for monitor in Monitor.all {
             _ = monitor.getWorkspacesContainerOrCreate().children.filterIsInstance(of: Workspace.self)
