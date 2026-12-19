@@ -419,7 +419,6 @@ private func isOnScreen(_ id: UInt32) -> Bool {
 
 // Private window server calls: a picture of one window, as its app last drew it (what yabai's animations use). About
 // 20 ms, against 150 ms for ScreenCaptureKit, which also has to list every window first.
-@_silgen_name("CGSMainConnectionID") private func CGSMainConnectionID() -> Int32
 private typealias CaptureWindowList = @convention(c) (Int32, UnsafeMutablePointer<UInt32>, Int32, UInt32) -> Unmanaged<CFArray>?
 private let captureWindow: CaptureWindowList? = {
     guard let handle = unsafe dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
@@ -432,7 +431,7 @@ private func captureWindowImage(_ id: UInt32) -> CGImage? {
     guard let capture = unsafe captureWindow else { return nil }
     var id = id
     let ignoreGlobalClipShape: UInt32 = 1 << 11, bestResolution: UInt32 = 1 << 8
-    let images = unsafe capture(CGSMainConnectionID(), &id, 1, ignoreGlobalClipShape | bestResolution)?.takeRetainedValue() as? [CGImage]
+    let images = unsafe capture(windowServerConnection, &id, 1, ignoreGlobalClipShape | bestResolution)?.takeRetainedValue() as? [CGImage]
     return images?.first
 }
 

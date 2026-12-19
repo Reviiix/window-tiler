@@ -42,6 +42,8 @@ Open an issue with the **Bug report** form. It asks for a screen recording and t
 `animated/tools/report.sh | pbcopy`, which lists the screens, windows and config. To record what Window Tiler decided
 and why, turn on the debug log first: `touch ~/.window-tiler.log`, restart Window Tiler, make the bug happen.
 
+For something new, or a change to how something works, use the **Feature** form.
+
 ## Develop
 
 - `./animated/build-and-install.sh` builds, installs and restarts the app.

@@ -94,9 +94,35 @@ body:
         - Full screen (macOS green button, a video, or ctrl-alt-f)
         - Hiding or showing an app
         - An app starting or quitting
+        - An app quitting (or not) when its last window closed (red button or cmd-W)
+        - Dock badges (screen numbers or letters)
         - Nothing I did (it happened by itself)
     validations:
       required: true
+
+  - type: dropdown
+    id: slow
+    attributes:
+      label: Slow or stuck?
+      description: Whether Window Tiler itself lagged, froze or stopped responding, rather than putting a window in the wrong place.
+      options:
+        - "No"
+        - Lagged (a slide, badge or drag trailed behind, then caught up)
+        - Froze for a moment (everything Window Tiler does stopped, then carried on)
+        - Stuck until restarted
+    validations:
+      required: false
+
+  - type: textarea
+    id: sample
+    attributes:
+      label: Sample (if it froze or lagged)
+      description: |
+        If it can be made to happen again, start this in Terminal, make the freeze happen within 3 seconds, then drag
+        `window-tiler-sample.txt` from the Desktop in here. It shows what each of Window Tiler's threads was doing:
+        `sample $(pgrep -x WindowTiler) 3 -file ~/Desktop/window-tiler-sample.txt`
+    validations:
+      required: false
 
   - type: textarea
     id: recording

@@ -82,6 +82,16 @@ enum GlobalObserver {
                 noteFloatingWindowsAtMouseDown()
             }
         }
+        NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in // frame animation patch
+            // ⌘W in a browser, looked at before the tab (and maybe its window) closes. By the letter typed, not the key.
+            guard event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command, !event.isARepeat,
+                  event.charactersIgnoringModifiers?.lowercased() == "w",
+                  let browser = NSWorkspace.shared.frontmostApplication, isQuitByCommandW(browser),
+                  let bundleId = browser.bundleIdentifier
+            else { return }
+            let lookup = startCommandWLookup(bundleId: bundleId)
+            Task.startUnstructured { @MainActor in quitBrowserIfCommandWClosedItsLastWindow(lookup) }
+        }
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { event in
             let timestamp = event.timestamp, modifiers = event.modifierFlags, clickCount = event.clickCount // frame animation patch
             guard let token: RunSessionGuard = .isServerEnabled else { return }
