@@ -5,7 +5,8 @@ import Common
 // Closing a window with its red button leaves its app running in plenty of cases: most Mac apps stay open with no
 // windows, and some (Electron apps like Slack and Claude, Fork) only hide the window. A click on a window's red button
 // that leaves its app with no window at all (none showing, minimised or in full screen), or that hides the whole app
-// (as Unity Hub's does), now quits the app, as if Quit had been chosen: it can still ask about unsaved work. A window
+// (as Unity Hub's does), now quits the app, as if Quit had been chosen: it can still ask about unsaved work. So does a
+// click on the close button of a browser window's only tab (Brave, Chrome), which closes the window too. A window
 // that doesn't close (a "save changes?" sheet) quits nothing. Finder is left running, Unity Hub too while a Unity
 // editor is open (quitting the Hub closes them), a browser while one of its installed web apps is (quitting Brave
 // closes its YouTube Music), and with Window Tiler disabled the red button is macOS's alone.
@@ -155,11 +156,12 @@ private func quitHiddenUnityHubOnceEditorsAreGone() {
     }
 }
 
-/// How far from its window's top corner a red button can be. Anywhere else a press isn't on one, and the window's app,
-/// which is busy with the press itself, isn't asked what's there.
+/// How far from its window's top corner a red button can be, and how far down a browser's tabs run. Anywhere else a
+/// press isn't on either, and the window's app, which is busy with the press itself, isn't asked what's there.
 private let closeButtonReach = CGSize(width: 120, height: 60)
 
-/// The window whose red button is at `point`, if that's what is there. Asked of that window's app only, quickly.
+/// The window whose red button, or the close button of its only tab, is at `point`, if that's what is there. Asked of
+/// that window's app only, quickly.
 private func closeButton(at point: CGPoint) -> PressedCloseButton? {
     // The frontmost ordinary window under the point.
     let windows = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
@@ -174,15 +176,42 @@ private func closeButton(at point: CGPoint) -> PressedCloseButton? {
         let pid = (window[kCGWindowOwnerPID as String] as? Int).map({ pid_t($0) }), pid != myPid,
         let windowId = (window[kCGWindowNumber as String] as? Int).map({ UInt32($0) })
     else { return nil }
-    // (At the right in an app laid out from right to left.)
-    guard point.y - frame.minY <= closeButtonReach.height, min(point.x - frame.minX, frame.maxX - point.x) <= closeButtonReach.width else { return nil }
+    guard point.y - frame.minY <= closeButtonReach.height else { return nil }
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 0.3)
     var element: AXUIElement?
     guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &element) == .success, let element else { return nil }
-    var subrole: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole) == .success,
-          subrole as? String == "AXCloseButton"
+    // (At the right in an app laid out from right to left.)
+    let isNearCorner = min(point.x - frame.minX, frame.maxX - point.x) <= closeButtonReach.width
+    if isNearCorner && axString(element, kAXSubroleAttribute) == "AXCloseButton" || isOnlyTabsCloseButton(element) {
+        return PressedCloseButton(pid: pid, windowId: windowId)
+    }
+    return nil
+}
+
+/// Whether `element` is the close button of a window's only tab, in Brave's or Chrome's tab strip: a button in a tab
+/// (subrole AXTabButton) that has no other tab beside it.
+private func isOnlyTabsCloseButton(_ element: AXUIElement) -> Bool {
+    guard axString(element, kAXRoleAttribute) == "AXButton", let tab = axParent(element),
+          axString(tab, kAXSubroleAttribute) == "AXTabButton", let tabs = axParent(tab)
+    else { return false }
+    var children: CFTypeRef?
+    guard unsafe AXUIElementCopyAttributeValue(tabs, kAXChildrenAttribute as CFString, &children) == .success,
+          let children = children as? [AXUIElement]
+    else { return false }
+    return children.count { axString($0, kAXSubroleAttribute) == "AXTabButton" } == 1
+}
+
+private func axString(_ element: AXUIElement, _ attribute: String) -> String? {
+    var value: CFTypeRef?
+    guard unsafe AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
+    return value as? String
+}
+
+private func axParent(_ element: AXUIElement) -> AXUIElement? {
+    var value: CFTypeRef?
+    guard unsafe AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &value) == .success, let value,
+          CFGetTypeID(value) == AXUIElementGetTypeID()
     else { return nil }
-    return PressedCloseButton(pid: pid, windowId: windowId)
+    return (value as! AXUIElement)
 }
