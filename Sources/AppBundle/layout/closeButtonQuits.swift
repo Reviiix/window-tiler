@@ -6,10 +6,10 @@ import Common
 // windows, and some (Electron apps like Slack and Claude, Fork) only hide the window. A click on a window's red button
 // that leaves its app with no window at all (none showing, minimised or in full screen), or that hides the whole app
 // (as Unity Hub's does), now quits the app, as if Quit had been chosen: it can still ask about unsaved work. So does a
-// click on the close button of a browser window's only tab (Brave, Chrome), which closes the window too. A window
-// that doesn't close (a "save changes?" sheet) quits nothing. Finder is left running, Unity Hub too while a Unity
-// editor is open (quitting the Hub closes them), a browser while one of its installed web apps is (quitting Brave
-// closes its YouTube Music), and with Window Tiler disabled the red button is macOS's alone.
+// click on the close button of a browser window's only tab (Brave, Chrome), which closes the window too, and ⌘W on
+// it. A window that doesn't close (a "save changes?" sheet) quits nothing. Finder is left running, Unity Hub too
+// while a Unity editor is open (quitting the Hub closes them), a browser while one of its installed web apps is
+// (quitting Brave closes its YouTube Music), and with Window Tiler disabled the red button is macOS's alone.
 
 struct PressedCloseButton: Sendable { let pid: pid_t; let windowId: UInt32 }
 
@@ -53,57 +53,64 @@ func quitAppIfCloseButtonClosedItsLastWindow(at point: Point) {
     }
     Task.startUnstructured { @MainActor in
         guard let pressed = await press.lookup.value else { return }
-        guard let nsApp = NSRunningApplication(processIdentifier: pressed.pid), nsApp.activationPolicy == .regular,
-              nsApp.bundleIdentifier != "com.apple.finder",
-              let app = MacApp.allAppsMap[pressed.pid] ?? MacApp.allAppsMap.values.first(where: { $0.nsApp == nsApp })
-        else {
-            logAnimated("red button: window=\(pressed.windowId) pid=\(pressed.pid) isn't an app that gets quit, or isn't tracked")
-            return
-        }
-        // Looked at every 150 ms: quit once the window has gone and nothing has taken its place (another window, a tab
-        // coming forward) for 400 ms. A window still there after 1.5 s asked something first, or wouldn't close.
-        let start = ContinuousClock.now
-        var goneSince: ContinuousClock.Instant? = nil
-        while true {
-            try await Task.sleep(for: .milliseconds(150))
-            guard TrayMenuModel.shared.isEnabled, !nsApp.isTerminated else { return }
-            // An app that hides itself instead of closing its last window (Unity Hub) is done with it too, except
-            // Unity Hub while an editor runs: quitting the Hub closes the editors it opened.
-            if nsApp.isHidden {
-                if nsApp.bundleIdentifier == "com.unity3d.unityhub",
-                   !NSRunningApplication.runningApplications(withBundleIdentifier: unityEditorBundleId).isEmpty
-                {
-                    logAnimated("red button: Unity Hub hid itself, but an editor is open, so it's left running")
-                    return
-                }
-                break
-            }
-            try await app.refreshWindowsNow()
-            let windows = MacWindow.allWindows.filter { $0.macApp === app && $0.lifeStatus != .dead }
-            let closed = windows.first { app.nativeWindowId(of: $0.windowId) == pressed.windowId }
-            if closed?.lifeStatus == .alive {
-                if start.duration(to: .now) < .milliseconds(1500) { continue }
-                logAnimated("red button: window=\(pressed.windowId) of \(nsApp.localizedName ?? "?") still there after 1.5 s")
-                if nsApp.bundleIdentifier == unityEditorBundleId { quitHiddenUnityHubOnceEditorsAreGone() }
-                return
-            }
-            let others = windows.filter { $0 !== closed && !($0.parent is MacosPopupWindowsContainer) }
-            if !others.isEmpty {
-                logAnimated("red button: \(nsApp.localizedName ?? "?") still has " + others.map { "\($0.windowId) (\(type(of: $0.parent)), \($0.lifeStatus))" }.joined(separator: ", "))
-                return
-            }
-            let gone = goneSince ?? .now
-            goneSince = gone
-            if gone.duration(to: .now) >= .milliseconds(400) { break }
-        }
-        let webApps = runningWebApps(of: nsApp, pid: app.pid)
-        if !webApps.isEmpty {
-            logAnimated("red button: window=\(pressed.windowId) was the last of \(nsApp.localizedName ?? "?"), but its web apps \(webApps.joined(separator: ", ")) are open, so it's left running")
-            return
-        }
-        logAnimated("red button: window=\(pressed.windowId) was the last of \(nsApp.localizedName ?? "?"); quitting it")
-        nsApp.terminate()
+        try await quitAppOnceItsWindowHasGone(pressed, cause: "red button")
     }
+}
+
+/// Quits the app whose window `pressed` names once that window has closed and left the app with none, as if Quit had
+/// been chosen. `cause` (what closed the window) starts each line it logs.
+@MainActor
+private func quitAppOnceItsWindowHasGone(_ pressed: PressedCloseButton, cause: String) async throws {
+    guard let nsApp = NSRunningApplication(processIdentifier: pressed.pid), nsApp.activationPolicy == .regular,
+          nsApp.bundleIdentifier != "com.apple.finder",
+          let app = MacApp.allAppsMap[pressed.pid] ?? MacApp.allAppsMap.values.first(where: { $0.nsApp == nsApp })
+    else {
+        logAnimated("\(cause): window=\(pressed.windowId) pid=\(pressed.pid) isn't an app that gets quit, or isn't tracked")
+        return
+    }
+    // Looked at every 150 ms: quit once the window has gone and nothing has taken its place (another window, a tab
+    // coming forward) for 400 ms. A window still there after 1.5 s asked something first, or wouldn't close.
+    let start = ContinuousClock.now
+    var goneSince: ContinuousClock.Instant? = nil
+    while true {
+        try await Task.sleep(for: .milliseconds(150))
+        guard TrayMenuModel.shared.isEnabled, !nsApp.isTerminated else { return }
+        // An app that hides itself instead of closing its last window (Unity Hub) is done with it too, except
+        // Unity Hub while an editor runs: quitting the Hub closes the editors it opened.
+        if nsApp.isHidden {
+            if nsApp.bundleIdentifier == "com.unity3d.unityhub",
+               !NSRunningApplication.runningApplications(withBundleIdentifier: unityEditorBundleId).isEmpty
+            {
+                logAnimated("\(cause): Unity Hub hid itself, but an editor is open, so it's left running")
+                return
+            }
+            break
+        }
+        try await app.refreshWindowsNow()
+        let windows = MacWindow.allWindows.filter { $0.macApp === app && $0.lifeStatus != .dead }
+        let closed = windows.first { app.nativeWindowId(of: $0.windowId) == pressed.windowId }
+        if closed?.lifeStatus == .alive {
+            if start.duration(to: .now) < .milliseconds(1500) { continue }
+            logAnimated("\(cause): window=\(pressed.windowId) of \(nsApp.localizedName ?? "?") still there after 1.5 s")
+            if nsApp.bundleIdentifier == unityEditorBundleId { quitHiddenUnityHubOnceEditorsAreGone() }
+            return
+        }
+        let others = windows.filter { $0 !== closed && !($0.parent is MacosPopupWindowsContainer) }
+        if !others.isEmpty {
+            logAnimated("\(cause): \(nsApp.localizedName ?? "?") still has " + others.map { "\($0.windowId) (\(type(of: $0.parent)), \($0.lifeStatus))" }.joined(separator: ", "))
+            return
+        }
+        let gone = goneSince ?? .now
+        goneSince = gone
+        if gone.duration(to: .now) >= .milliseconds(400) { break }
+    }
+    let webApps = runningWebApps(of: nsApp, pid: app.pid)
+    if !webApps.isEmpty {
+        logAnimated("\(cause): window=\(pressed.windowId) was the last of \(nsApp.localizedName ?? "?"), but its web apps \(webApps.joined(separator: ", ")) are open, so it's left running")
+        return
+    }
+    logAnimated("\(cause): window=\(pressed.windowId) was the last of \(nsApp.localizedName ?? "?"); quitting it")
+    nsApp.terminate()
 }
 
 private let unityEditorBundleId = "com.unity3d.UnityEditor5.x"
@@ -192,14 +199,67 @@ private func closeButton(at point: CGPoint) -> PressedCloseButton? {
 /// Whether `element` is the close button of a window's only tab, in Brave's or Chrome's tab strip: a button in a tab
 /// (subrole AXTabButton) that has no other tab beside it.
 private func isOnlyTabsCloseButton(_ element: AXUIElement) -> Bool {
-    guard axString(element, kAXRoleAttribute) == "AXButton", let tab = axParent(element),
-          axString(tab, kAXSubroleAttribute) == "AXTabButton", let tabs = axParent(tab)
+    guard axString(element, kAXRoleAttribute) == "AXButton", let tab = axElement(element, kAXParentAttribute),
+          axString(tab, kAXSubroleAttribute) == "AXTabButton", let tabs = axElement(tab, kAXParentAttribute)
     else { return false }
-    var children: CFTypeRef?
-    guard unsafe AXUIElementCopyAttributeValue(tabs, kAXChildrenAttribute as CFString, &children) == .success,
-          let children = children as? [AXUIElement]
-    else { return false }
-    return children.count { axString($0, kAXSubroleAttribute) == "AXTabButton" } == 1
+    return tabCount(in: tabs) == 1
+}
+
+private func tabCount(in tabStrip: AXUIElement) -> Int {
+    axChildren(tabStrip).count { axString($0, kAXSubroleAttribute) == "AXTabButton" }
+}
+
+// ---------- ⌘W on a browser window's only tab ----------
+
+/// Whether ⌘W in `app` closes a tab, and with it a window that had only that tab: Brave and Chrome.
+func isQuitByCommandW(_ app: NSRunningApplication) -> Bool {
+    app.bundleIdentifier.map { chromiumDefaultDataDirs[$0] != nil } ?? false
+}
+
+/// Starts looking, the moment ⌘W arrives, for the front window of the browser `bundleId` while it's still there. nil
+/// if that window has more than one tab: ⌘W closes only one of them.
+func startCommandWLookup(bundleId: String) -> Task<PressedCloseButton?, Never> {
+    Task.detached {
+        let windows = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        guard let window = windows.first(where: { info in
+            (info[kCGWindowLayer as String] as? Int) == 0 &&
+                (info[kCGWindowOwnerPID as String] as? Int).flatMap({ NSRunningApplication(processIdentifier: pid_t($0))?.bundleIdentifier }) == bundleId
+        }),
+            let pid = (window[kCGWindowOwnerPID as String] as? Int).map({ pid_t($0) }),
+            let windowId = (window[kCGWindowNumber as String] as? Int).map({ UInt32($0) })
+        else { return nil }
+        if let tabs = tabCountOfFocusedWindow(of: pid), tabs > 1 { return nil }
+        return PressedCloseButton(pid: pid, windowId: windowId)
+    }
+}
+
+@MainActor
+func quitBrowserIfCommandWClosedItsLastWindow(_ lookup: Task<PressedCloseButton?, Never>) {
+    guard isAutolayoutOn, TrayMenuModel.shared.isEnabled else { return }
+    Task.startUnstructured { @MainActor in
+        guard let pressed = await lookup.value else { return }
+        try await quitAppOnceItsWindowHasGone(pressed, cause: "⌘W")
+    }
+}
+
+/// How many tabs the focused window of `pid` has, from its tab strip, or nil if no tab strip was found. The page
+/// itself isn't looked through: tabs in it are the page's.
+private func tabCountOfFocusedWindow(of pid: pid_t) -> Int? {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.3)
+    guard let window = axElement(app, kAXFocusedWindowAttribute) else { return nil }
+    var queue = [window]
+    var looked = 0
+    while !queue.isEmpty, looked < 300 {
+        let element = queue.removeFirst()
+        looked += 1
+        switch axString(element, kAXRoleAttribute) {
+            case "AXTabGroup": return tabCount(in: element)
+            case "AXWebArea": continue
+            default: queue += axChildren(element)
+        }
+    }
+    return nil
 }
 
 private func axString(_ element: AXUIElement, _ attribute: String) -> String? {
@@ -208,10 +268,16 @@ private func axString(_ element: AXUIElement, _ attribute: String) -> String? {
     return value as? String
 }
 
-private func axParent(_ element: AXUIElement) -> AXUIElement? {
+private func axElement(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
     var value: CFTypeRef?
-    guard unsafe AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &value) == .success, let value,
+    guard unsafe AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success, let value,
           CFGetTypeID(value) == AXUIElementGetTypeID()
     else { return nil }
     return (value as! AXUIElement)
+}
+
+private func axChildren(_ element: AXUIElement) -> [AXUIElement] {
+    var value: CFTypeRef?
+    guard unsafe AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success else { return [] }
+    return (value as? [AXUIElement]) ?? []
 }
