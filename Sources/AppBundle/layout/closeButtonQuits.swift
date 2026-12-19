@@ -7,7 +7,8 @@ import Common
 // that leaves its app with no window at all (none showing, minimised or in full screen), or that hides the whole app
 // (as Unity Hub's does), now quits the app, as if Quit had been chosen: it can still ask about unsaved work. A window
 // that doesn't close (a "save changes?" sheet) quits nothing. Finder is left running, Unity Hub too while a Unity
-// editor is open (quitting the Hub closes them), and with Window Tiler disabled the red button is macOS's alone.
+// editor is open (quitting the Hub closes them), a browser while one of its installed web apps is (quitting Brave
+// closes its YouTube Music), and with Window Tiler disabled the red button is macOS's alone.
 
 struct PressedCloseButton: Sendable { let pid: pid_t; let windowId: UInt32 }
 
@@ -94,12 +95,40 @@ func quitAppIfCloseButtonClosedItsLastWindow(at point: Point) {
             goneSince = gone
             if gone.duration(to: .now) >= .milliseconds(400) { break }
         }
+        let webApps = runningWebApps(of: nsApp, pid: app.pid)
+        if !webApps.isEmpty {
+            logAnimated("red button: window=\(pressed.windowId) was the last of \(nsApp.localizedName ?? "?"), but its web apps \(webApps.joined(separator: ", ")) are open, so it's left running")
+            return
+        }
         logAnimated("red button: window=\(pressed.windowId) was the last of \(nsApp.localizedName ?? "?"); quitting it")
         nsApp.terminate()
     }
 }
 
 private let unityEditorBundleId = "com.unity3d.UnityEditor5.x"
+
+/// Where each Chromium browser keeps its data when it isn't started with a --user-data-dir of its own.
+private let chromiumDefaultDataDirs = [
+    "com.brave.Browser": NSHomeDirectory() + "/Library/Application Support/BraveSoftware/Brave-Browser",
+    "com.google.Chrome": NSHomeDirectory() + "/Library/Application Support/Google/Chrome",
+]
+
+/// The names of the installed web apps (YouTube, YouTube Music) running from a Chromium browser's data folder. Each runs
+/// as an app of its own (`com.brave.Browser.app.<id>`), but the browser draws its windows, so quitting the browser
+/// closes them too. A copy of the browser started with another --user-data-dir (a Brave profile app) has web apps of
+/// its own, told apart by the data folder in each one's Info.plist; one whose folder can't be read is counted.
+@MainActor
+private func runningWebApps(of browser: NSRunningApplication, pid: pid_t) -> [String] {
+    guard let browserId = browser.bundleIdentifier, let defaultDataDir = chromiumDefaultDataDirs[browserId] else { return [] }
+    let dataDir = URL(fileURLWithPath: userDataDir(of: pid) ?? defaultDataDir).standardizedFileURL.path
+    return NSWorkspace.shared.runningApplications.filter { webApp in
+        guard !webApp.isTerminated, webApp.bundleIdentifier?.hasPrefix(browserId + ".app.") == true else { return false }
+        // "<data folder>/<profile>/Web Applications/_crx_<id>"
+        guard let webAppDataDir = webApp.bundleURL.flatMap({ Bundle(url: $0)?.object(forInfoDictionaryKey: "CrAppModeUserDataDir") as? String })
+        else { return true }
+        return URL(fileURLWithPath: webAppDataDir).standardizedFileURL.path.hasPrefix(dataDir + "/")
+    }.map { $0.localizedName ?? $0.bundleIdentifier ?? "?" }
+}
 
 /// A Unity editor's red button on its main window quits the editor by itself (after asking about unsaved scenes), but
 /// Unity Hub, which hid itself when it opened the editor, stays running in the Dock. Once the last editor has gone,
