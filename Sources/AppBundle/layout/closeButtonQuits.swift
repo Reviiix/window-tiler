@@ -53,57 +53,64 @@ func quitAppIfCloseButtonClosedItsLastWindow(at point: Point) {
     }
     Task.startUnstructured { @MainActor in
         guard let pressed = await press.lookup.value else { return }
-        guard let nsApp = NSRunningApplication(processIdentifier: pressed.pid), nsApp.activationPolicy == .regular,
-              nsApp.bundleIdentifier != "com.apple.finder",
-              let app = MacApp.allAppsMap[pressed.pid] ?? MacApp.allAppsMap.values.first(where: { $0.nsApp == nsApp })
-        else {
-            logAnimated("red button: window=\(pressed.windowId) pid=\(pressed.pid) isn't an app that gets quit, or isn't tracked")
-            return
-        }
-        // Looked at every 150 ms: quit once the window has gone and nothing has taken its place (another window, a tab
-        // coming forward) for 400 ms. A window still there after 1.5 s asked something first, or wouldn't close.
-        let start = ContinuousClock.now
-        var goneSince: ContinuousClock.Instant? = nil
-        while true {
-            try await Task.sleep(for: .milliseconds(150))
-            guard TrayMenuModel.shared.isEnabled, !nsApp.isTerminated else { return }
-            // An app that hides itself instead of closing its last window (Unity Hub) is done with it too, except
-            // Unity Hub while an editor runs: quitting the Hub closes the editors it opened.
-            if nsApp.isHidden {
-                if nsApp.bundleIdentifier == "com.unity3d.unityhub",
-                   !NSRunningApplication.runningApplications(withBundleIdentifier: unityEditorBundleId).isEmpty
-                {
-                    logAnimated("red button: Unity Hub hid itself, but an editor is open, so it's left running")
-                    return
-                }
-                break
-            }
-            try await app.refreshWindowsNow()
-            let windows = MacWindow.allWindows.filter { $0.macApp === app && $0.lifeStatus != .dead }
-            let closed = windows.first { app.nativeWindowId(of: $0.windowId) == pressed.windowId }
-            if closed?.lifeStatus == .alive {
-                if start.duration(to: .now) < .milliseconds(1500) { continue }
-                logAnimated("red button: window=\(pressed.windowId) of \(nsApp.localizedName ?? "?") still there after 1.5 s")
-                if nsApp.bundleIdentifier == unityEditorBundleId { quitHiddenUnityHubOnceEditorsAreGone() }
-                return
-            }
-            let others = windows.filter { $0 !== closed && !($0.parent is MacosPopupWindowsContainer) }
-            if !others.isEmpty {
-                logAnimated("red button: \(nsApp.localizedName ?? "?") still has " + others.map { "\($0.windowId) (\(type(of: $0.parent)), \($0.lifeStatus))" }.joined(separator: ", "))
-                return
-            }
-            let gone = goneSince ?? .now
-            goneSince = gone
-            if gone.duration(to: .now) >= .milliseconds(400) { break }
-        }
-        let webApps = runningWebApps(of: nsApp, pid: app.pid)
-        if !webApps.isEmpty {
-            logAnimated("red button: window=\(pressed.windowId) was the last of \(nsApp.localizedName ?? "?"), but its web apps \(webApps.joined(separator: ", ")) are open, so it's left running")
-            return
-        }
-        logAnimated("red button: window=\(pressed.windowId) was the last of \(nsApp.localizedName ?? "?"); quitting it")
-        nsApp.terminate()
+        try await quitAppOnceItsWindowHasGone(pressed, cause: "red button")
     }
+}
+
+/// Quits the app whose window `pressed` names once that window has closed and left the app with none, as if Quit had
+/// been chosen. `cause` (what closed the window) starts each line it logs.
+@MainActor
+private func quitAppOnceItsWindowHasGone(_ pressed: PressedCloseButton, cause: String) async throws {
+    guard let nsApp = NSRunningApplication(processIdentifier: pressed.pid), nsApp.activationPolicy == .regular,
+          nsApp.bundleIdentifier != "com.apple.finder",
+          let app = MacApp.allAppsMap[pressed.pid] ?? MacApp.allAppsMap.values.first(where: { $0.nsApp == nsApp })
+    else {
+        logAnimated("\(cause): window=\(pressed.windowId) pid=\(pressed.pid) isn't an app that gets quit, or isn't tracked")
+        return
+    }
+    // Looked at every 150 ms: quit once the window has gone and nothing has taken its place (another window, a tab
+    // coming forward) for 400 ms. A window still there after 1.5 s asked something first, or wouldn't close.
+    let start = ContinuousClock.now
+    var goneSince: ContinuousClock.Instant? = nil
+    while true {
+        try await Task.sleep(for: .milliseconds(150))
+        guard TrayMenuModel.shared.isEnabled, !nsApp.isTerminated else { return }
+        // An app that hides itself instead of closing its last window (Unity Hub) is done with it too, except
+        // Unity Hub while an editor runs: quitting the Hub closes the editors it opened.
+        if nsApp.isHidden {
+            if nsApp.bundleIdentifier == "com.unity3d.unityhub",
+               !NSRunningApplication.runningApplications(withBundleIdentifier: unityEditorBundleId).isEmpty
+            {
+                logAnimated("\(cause): Unity Hub hid itself, but an editor is open, so it's left running")
+                return
+            }
+            break
+        }
+        try await app.refreshWindowsNow()
+        let windows = MacWindow.allWindows.filter { $0.macApp === app && $0.lifeStatus != .dead }
+        let closed = windows.first { app.nativeWindowId(of: $0.windowId) == pressed.windowId }
+        if closed?.lifeStatus == .alive {
+            if start.duration(to: .now) < .milliseconds(1500) { continue }
+            logAnimated("\(cause): window=\(pressed.windowId) of \(nsApp.localizedName ?? "?") still there after 1.5 s")
+            if nsApp.bundleIdentifier == unityEditorBundleId { quitHiddenUnityHubOnceEditorsAreGone() }
+            return
+        }
+        let others = windows.filter { $0 !== closed && !($0.parent is MacosPopupWindowsContainer) }
+        if !others.isEmpty {
+            logAnimated("\(cause): \(nsApp.localizedName ?? "?") still has " + others.map { "\($0.windowId) (\(type(of: $0.parent)), \($0.lifeStatus))" }.joined(separator: ", "))
+            return
+        }
+        let gone = goneSince ?? .now
+        goneSince = gone
+        if gone.duration(to: .now) >= .milliseconds(400) { break }
+    }
+    let webApps = runningWebApps(of: nsApp, pid: app.pid)
+    if !webApps.isEmpty {
+        logAnimated("\(cause): window=\(pressed.windowId) was the last of \(nsApp.localizedName ?? "?"), but its web apps \(webApps.joined(separator: ", ")) are open, so it's left running")
+        return
+    }
+    logAnimated("\(cause): window=\(pressed.windowId) was the last of \(nsApp.localizedName ?? "?"); quitting it")
+    nsApp.terminate()
 }
 
 private let unityEditorBundleId = "com.unity3d.UnityEditor5.x"
