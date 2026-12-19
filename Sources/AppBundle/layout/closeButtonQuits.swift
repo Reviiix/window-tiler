@@ -6,10 +6,10 @@ import Common
 // windows, and some (Electron apps like Slack and Claude, Fork) only hide the window. A click on a window's red button
 // that leaves its app with no window at all (none showing, minimised or in full screen), or that hides the whole app
 // (as Unity Hub's does), now quits the app, as if Quit had been chosen: it can still ask about unsaved work. So does a
-// click on the close button of a browser window's only tab (Brave, Chrome), which closes the window too. A window
-// that doesn't close (a "save changes?" sheet) quits nothing. Finder is left running, Unity Hub too while a Unity
-// editor is open (quitting the Hub closes them), a browser while one of its installed web apps is (quitting Brave
-// closes its YouTube Music), and with Window Tiler disabled the red button is macOS's alone.
+// click on the close button of a browser window's only tab (Brave, Chrome), which closes the window too, and ⌘W on
+// it. A window that doesn't close (a "save changes?" sheet) quits nothing. Finder is left running, Unity Hub too
+// while a Unity editor is open (quitting the Hub closes them), a browser while one of its installed web apps is
+// (quitting Brave closes its YouTube Music), and with Window Tiler disabled the red button is macOS's alone.
 
 struct PressedCloseButton: Sendable { let pid: pid_t; let windowId: UInt32 }
 
@@ -199,14 +199,67 @@ private func closeButton(at point: CGPoint) -> PressedCloseButton? {
 /// Whether `element` is the close button of a window's only tab, in Brave's or Chrome's tab strip: a button in a tab
 /// (subrole AXTabButton) that has no other tab beside it.
 private func isOnlyTabsCloseButton(_ element: AXUIElement) -> Bool {
-    guard axString(element, kAXRoleAttribute) == "AXButton", let tab = axParent(element),
-          axString(tab, kAXSubroleAttribute) == "AXTabButton", let tabs = axParent(tab)
+    guard axString(element, kAXRoleAttribute) == "AXButton", let tab = axElement(element, kAXParentAttribute),
+          axString(tab, kAXSubroleAttribute) == "AXTabButton", let tabs = axElement(tab, kAXParentAttribute)
     else { return false }
-    var children: CFTypeRef?
-    guard unsafe AXUIElementCopyAttributeValue(tabs, kAXChildrenAttribute as CFString, &children) == .success,
-          let children = children as? [AXUIElement]
-    else { return false }
-    return children.count { axString($0, kAXSubroleAttribute) == "AXTabButton" } == 1
+    return tabCount(in: tabs) == 1
+}
+
+private func tabCount(in tabStrip: AXUIElement) -> Int {
+    axChildren(tabStrip).count { axString($0, kAXSubroleAttribute) == "AXTabButton" }
+}
+
+// ---------- ⌘W on a browser window's only tab ----------
+
+/// Whether ⌘W in `app` closes a tab, and with it a window that had only that tab: Brave and Chrome.
+func isQuitByCommandW(_ app: NSRunningApplication) -> Bool {
+    app.bundleIdentifier.map { chromiumDefaultDataDirs[$0] != nil } ?? false
+}
+
+/// Starts looking, the moment ⌘W arrives, for the front window of the browser `bundleId` while it's still there. nil
+/// if that window has more than one tab: ⌘W closes only one of them.
+func startCommandWLookup(bundleId: String) -> Task<PressedCloseButton?, Never> {
+    Task.detached {
+        let windows = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        guard let window = windows.first(where: { info in
+            (info[kCGWindowLayer as String] as? Int) == 0 &&
+                (info[kCGWindowOwnerPID as String] as? Int).flatMap({ NSRunningApplication(processIdentifier: pid_t($0))?.bundleIdentifier }) == bundleId
+        }),
+            let pid = (window[kCGWindowOwnerPID as String] as? Int).map({ pid_t($0) }),
+            let windowId = (window[kCGWindowNumber as String] as? Int).map({ UInt32($0) })
+        else { return nil }
+        if let tabs = tabCountOfFocusedWindow(of: pid), tabs > 1 { return nil }
+        return PressedCloseButton(pid: pid, windowId: windowId)
+    }
+}
+
+@MainActor
+func quitBrowserIfCommandWClosedItsLastWindow(_ lookup: Task<PressedCloseButton?, Never>) {
+    guard isAutolayoutOn, TrayMenuModel.shared.isEnabled else { return }
+    Task.startUnstructured { @MainActor in
+        guard let pressed = await lookup.value else { return }
+        try await quitAppOnceItsWindowHasGone(pressed, cause: "⌘W")
+    }
+}
+
+/// How many tabs the focused window of `pid` has, from its tab strip, or nil if no tab strip was found. The page
+/// itself isn't looked through: tabs in it are the page's.
+private func tabCountOfFocusedWindow(of pid: pid_t) -> Int? {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.3)
+    guard let window = axElement(app, kAXFocusedWindowAttribute) else { return nil }
+    var queue = [window]
+    var looked = 0
+    while !queue.isEmpty, looked < 300 {
+        let element = queue.removeFirst()
+        looked += 1
+        switch axString(element, kAXRoleAttribute) {
+            case "AXTabGroup": return tabCount(in: element)
+            case "AXWebArea": continue
+            default: queue += axChildren(element)
+        }
+    }
+    return nil
 }
 
 private func axString(_ element: AXUIElement, _ attribute: String) -> String? {
@@ -215,10 +268,16 @@ private func axString(_ element: AXUIElement, _ attribute: String) -> String? {
     return value as? String
 }
 
-private func axParent(_ element: AXUIElement) -> AXUIElement? {
+private func axElement(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
     var value: CFTypeRef?
-    guard unsafe AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &value) == .success, let value,
+    guard unsafe AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success, let value,
           CFGetTypeID(value) == AXUIElementGetTypeID()
     else { return nil }
     return (value as! AXUIElement)
+}
+
+private func axChildren(_ element: AXUIElement) -> [AXUIElement] {
+    var value: CFTypeRef?
+    guard unsafe AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success else { return [] }
+    return (value as? [AXUIElement]) ?? []
 }
