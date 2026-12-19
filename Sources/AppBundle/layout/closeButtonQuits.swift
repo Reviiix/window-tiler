@@ -1,5 +1,6 @@
 import AppKit
 import Common
+import os
 
 // ---------- Frame animation patch: the red button quits an app with its last window ----------
 // Closing a window with its red button leaves its app running in plenty of cases: most Mac apps stay open with no
@@ -14,16 +15,68 @@ import Common
 struct PressedCloseButton: Sendable { let pid: pid_t; let windowId: UInt32 }
 
 /// The red button pressed by the mouse button that's down, found while it's still there: by the time the button is
-/// let go, the window may be gone.
-@MainActor private var closeButtonUnderPress: (at: Point, lookup: Task<PressedCloseButton?, Never>)? = nil
+/// let go, the window may be gone. Set from the press tap's thread, taken on the main actor when the button is let go.
+private let closeButtonUnderPress = OSAllocatedUnfairLock<(at: CGPoint, lookup: Task<PressedCloseButton?, Never>)?>(initialState: nil)
 
-/// Starts looking for a red button under a press the moment it arrives, from the event monitor itself: waiting for the
-/// main actor first, which can be busy with a refresh for a few hundred milliseconds, let a quick click close the
-/// window before anyone looked, and the app was left running.
-func startCloseButtonLookup(at point: Point, pressedAt: TimeInterval) -> Task<PressedCloseButton?, Never> {
+/// Whether presses reach the lookup from the tap below. If the tap couldn't be made, GlobalObserver's press monitor
+/// starts it instead, which a busy main thread can hold up.
+private let isCloseButtonTapOn = OSAllocatedUnfairLock(initialState: false)
+
+/// Presses are watched by an event tap on a thread of its own, which looks for a red button under each one the moment
+/// it arrives. GlobalObserver's monitors run on the main thread, which a refresh can hold for a few hundred
+/// milliseconds: a press that brings another app forward (the usual way to close a second Brave's window) starts one.
+/// By the time the monitor had the press, a quick click had closed the window, nothing was found under it, and the app
+/// was left running.
+@MainActor
+func initCloseButtonTap() {
+    guard isAutolayoutOn else { return }
+    let thread = Thread {
+        let mask = CGEventMask(1 << CGEventType.leftMouseDown.rawValue)
+        guard let tap = unsafe CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
+                                                 eventsOfInterest: mask, callback: closeButtonTapCallback, userInfo: nil)
+        else {
+            logAnimated("red button: no event tap, so presses are looked at from the main thread")
+            return
+        }
+        unsafe closeButtonTap = tap
+        CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        isCloseButtonTapOn.withLock { $0 = true }
+        CFRunLoopRun()
+    }
+    thread.name = "Red button tap"
+    thread.start()
+}
+
+// Only touched on the tap's thread.
+nonisolated(unsafe) private var closeButtonTap: CFMachPort? = nil
+
+private func closeButtonTapCallback(_ proxy: CGEventTapProxy, _ type: CGEventType, _ event: CGEvent, _ refcon: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
+    switch type {
+        case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            if let tap = unsafe closeButtonTap { CGEvent.tapEnable(tap: tap, enable: true) }
+        case .leftMouseDown:
+            let at = event.location
+            let lookup = startCloseButtonLookup(at: at, pressedAt: ProcessInfo.processInfo.systemUptime)
+            closeButtonUnderPress.withLock { $0 = (at, lookup) }
+        default:
+            break
+    }
+    return unsafe Unmanaged.passUnretained(event)
+}
+
+/// From GlobalObserver's press monitor: starts the lookup there only when the tap isn't running.
+func noteMouseDownWithoutCloseButtonTap(at point: Point, pressedAt: TimeInterval) {
+    guard !isCloseButtonTapOn.withLock({ $0 }) else { return }
     let at = CGPoint(x: point.x, y: point.y)
-    return Task.detached {
-        let found = closeButton(at: at)
+    let lookup = startCloseButtonLookup(at: at, pressedAt: pressedAt)
+    closeButtonUnderPress.withLock { $0 = (at, lookup) }
+}
+
+/// Starts looking for a red button under a press the moment it arrives.
+private func startCloseButtonLookup(at point: CGPoint, pressedAt: TimeInterval) -> Task<PressedCloseButton?, Never> {
+    Task.detached {
+        let found = closeButton(at: point)
         let late = Int((ProcessInfo.processInfo.systemUptime - pressedAt) * 1000)
         if found != nil || late > 150 {
             logAnimated("red button: lookup done \(late) ms after the press, found \(found.map { "window \($0.windowId)" } ?? "none")")
@@ -33,16 +86,10 @@ func startCloseButtonLookup(at point: Point, pressedAt: TimeInterval) -> Task<Pr
 }
 
 @MainActor
-func noteMouseDownForCloseButton(at point: Point, lookup: Task<PressedCloseButton?, Never>) {
-    closeButtonUnderPress = nil
-    guard isAutolayoutOn, TrayMenuModel.shared.isEnabled else { return }
-    closeButtonUnderPress = (point, lookup)
-}
-
-@MainActor
 func quitAppIfCloseButtonClosedItsLastWindow(at point: Point) {
-    guard let press = closeButtonUnderPress else { return }
-    closeButtonUnderPress = nil
+    guard let press = closeButtonUnderPress.withLock({ press in defer { press = nil }; return press }),
+          isAutolayoutOn, TrayMenuModel.shared.isEnabled
+    else { return }
     // A click, not a press that slid off the button (which macOS takes as cancelled).
     guard abs(press.at.x - point.x) + abs(press.at.y - point.y) < 6 else {
         let moved = Int(abs(press.at.x - point.x) + abs(press.at.y - point.y))
