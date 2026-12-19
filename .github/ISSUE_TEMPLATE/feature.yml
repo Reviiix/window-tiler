@@ -1,0 +1,76 @@
+name: Feature
+description: Something new, or a change to how windows are tiled, moved or shown.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What should it do?
+      description: |
+        Describe it from the screen's side: which windows, on which screen, what happens and when. Numbers help
+        (sizes, timings, how many windows). If it changes something Window Tiler already does, say what it does now.
+      placeholder: When a window opens, it goes to the screen with the fewest windows, unless it was opened from a window that's already on a screen with room.
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: Why?
+      description: What it's for, or what goes wrong without it. A moment it would have helped is enough.
+      placeholder: New Brave windows pile onto the laptop screen while the right screen is empty.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where in Window Tiler?
+      multiple: true
+      options:
+        - Tiling and layout (slots, sizes, proportions)
+        - Slides and animations (resize stand-ins, closing windows)
+        - Dragging and resizing with the mouse
+        - New windows (which screen and slot they get)
+        - Closing windows and quitting apps (red button, cmd-W)
+        - Minimising, full screen and hiding apps
+        - Tab groups (Fork, Finder, Terminal)
+        - Floating windows
+        - Several screens
+        - Dock badges (screen numbers and letters)
+        - Menu bar icon and its menu
+        - Commands, shortcuts and config
+        - Speed (lag, freezes, battery)
+        - Builds, tests or tooling
+        - Everywhere / not sure
+    validations:
+      required: true
+
+  - type: input
+    id: apps
+    attributes:
+      label: Apps it's about
+      description: Any apps it's especially for, or that behave differently (browsers, Electron apps, apps with tabs, Unity).
+      placeholder: e.g. Brave, Unity and Unity Hub
+    validations:
+      required: false
+
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when…
+      description: How you'll know it's finished, plus anything it must not change.
+      placeholder: |
+        - A new Brave window with the right screen empty opens on the right screen
+        - A window opened from Fork's window stays on Fork's screen while that screen has room
+        - Windows already open don't move
+    validations:
+      required: true
+
+  - type: textarea
+    id: references
+    attributes:
+      label: Sketches, recordings or references
+      description: A sketch of the layout, a screen recording of the current behaviour, or a link to another window manager that does it (AeroSpace, yabai, Rectangle).
+    validations:
+      required: false
