@@ -4,12 +4,13 @@
 # even one opened beside a window of its own app; one that won't go narrower than 80% of that screen should end up on
 # a screen with room for it, overlapping nothing.
 cd ${0:A:h}; A=/tmp/tapp-$$; mkdir -p $A; cp bin/testapp $A/tdock; ($A/tdock $A/c $A/l >/dev/null 2>&1 &); sleep 1
-dock=$(swift -e 'import AppKit; for (i, s) in NSScreen.screens.enumerated() where s.visibleFrame.minY > s.frame.minY || s.visibleFrame.minX > s.frame.minX || s.visibleFrame.maxX < s.frame.maxX { print(s.frame.minX, s.frame.maxX, Int(s.frame.width * 0.8)) }' 2>/dev/null | head -1)
-read dockMinX dockMaxX wide <<< "$dock"
-echo "Dock screen: x $dockMinX..$dockMaxX"
+dock=$(swift -e 'import AppKit; for (i, s) in NSScreen.screens.enumerated() where s.visibleFrame.minY > s.frame.minY || s.visibleFrame.minX > s.frame.minX || s.visibleFrame.maxX < s.frame.maxX { let top = NSScreen.screens[0].frame.maxY - s.frame.maxY; print(s.frame.minX, s.frame.maxX, top, top + s.frame.height, Int(s.frame.width * 0.8)) }' 2>/dev/null | head -1)
+read dockMinX dockMaxX dockMinY dockMaxY wide <<< "$dock"
+echo "Dock screen: x $dockMinX..$dockMaxX, y $dockMinY..$dockMaxY"
 show() {
     echo "-- $1"
-    ./bin/wins | grep tdock | awk -v a=$dockMinX -v b=$dockMaxX '{c=$4+$6/2; print "   ",$1": "$4,$5,$6,$7, (c>=a && c<b) ? "on the Dock screen" : "elsewhere"}' | sort
+    ./bin/wins | grep tdock | awk -v a=$dockMinX -v b=$dockMaxX -v c=$dockMinY -v d=$dockMaxY \
+        '{x=$4+$6/2; y=$5+$7/2; print "   ",$1": "$4,$5,$6,$7, (x>=a && x<b && y>=c && y<d) ? "on the Dock screen" : "elsewhere"}' | sort
 }
 window-tiler focus-monitor ${1:-1} 2>/dev/null; sleep 0.5
 echo open >> $A/c; sleep 2; show "a window opened with focus on monitor ${1:-1}"
