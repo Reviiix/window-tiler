@@ -582,7 +582,10 @@ final class MacApp: AbstractApp {
         // first, and the two otherwise handed one tile back and forth every second for good, focus going with it,
         // so nothing could be typed in either.
         for (windowId, since) in demotedTabs where now - since >= 1.0 && statuses[windowId] == .alive {
-            if windowsNotTabs.insert(windowId).inserted { logAnimated("window=\(windowId) is still listed a second after going to the back: not a tab") }
+            if windowsNotTabs.insert(windowId).inserted {
+                logAnimated("window=\(windowId) is still listed a second after going to the back: not a tab")
+                autolayoutNotATab(windowId)
+            }
         }
         // (One that really goes to the back of a tab group later can be a tab again.)
         windowsNotTabs = windowsNotTabs.filter { newStatuses[$0] == .alive }
