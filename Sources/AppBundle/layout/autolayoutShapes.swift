@@ -146,9 +146,9 @@ func autolayoutWindowReturned(_ window: Window, to workspace: Workspace) {
 /// how the layout is reset by hand).
 @MainActor
 func autolayoutForgetShape(of workspace: Workspace) {
-    // And what this screen's windows were taken to need: found out again if it's still so.
+    // And what this screen's windows (and their apps) were taken to need: found out again if it's still so.
     for case let window as MacWindow in workspace.rootTilingContainer.allLeafWindowsRecursive {
-        if let id = window.macApp.nativeWindowId(of: window.windowId) { WindowLeastSizes.shared.forget(pid: window.macApp.pid, id: id) }
+        if let id = window.macApp.nativeWindowId(of: window.windowId) { WindowLeastSizes.shared.forgetWithApp(pid: window.macApp.pid, id: id) }
     }
     tiledWindowsByWorkspace[workspace.name] = nil
 }
@@ -393,10 +393,10 @@ private func doWindowsFit(on workspace: Workspace) -> Bool {
 }
 
 /// Whether `newcomer` would fit on `workspace` beside the windows there, in the slot the next pass would give it
-/// (`slotsWithNewcomer`). The newcomer needs no more than its equal share: given less, it would lie over its neighbour
-/// until what it needs had been found out. The others need no more than they've shown they need, and at least what the
-/// layout leaves any window: a Fork that won't go narrower than 752 (16 more than half the laptop) still leaves room for
-/// a window beside it.
+/// (`slotsWithNewcomer`). The newcomer needs no more than its equal share, judged also by what its app's windows have
+/// needed: given less, it would lie over its neighbour until what it needs had been found out. The others need no more
+/// than they've shown they need, and at least what the layout leaves any window: a Fork that won't go narrower than 752
+/// (16 more than half the laptop) still leaves room for a window beside it.
 @MainActor
 private func hasRoom(on workspace: Workspace, for newcomer: Window) -> Bool {
     let slots = slotsWithNewcomer(workspace.rootTilingContainer, newcomer)
@@ -414,8 +414,13 @@ private func hasRoom(on workspace: Workspace, for newcomer: Window) -> Bool {
     let newcomerColumn = columns.first { $0.contains(newcomer) } ?? []
     let shareAcross = (room.width - gapAcross * CGFloat(columns.count - 1)) / CGFloat(columns.count)
     let shareDown = (room.height - gapDown * CGFloat(newcomerColumn.count - 1)) / CGFloat(newcomerColumn.count)
-    guard newcomer.leastSize(.h, rawGap: 0) <= shareAcross + 1, newcomer.leastSize(.v, rawGap: 0) <= shareDown + 1 else { return false }
-    func least(_ window: Window, _ orientation: Orientation) -> CGFloat { max(window.leastSize(orientation, rawGap: 0), leastSizeOfAnyWindow) }
+    // What its app's windows have needed counts for it too: a Unity editor that has just opened hasn't shown its 875 yet.
+    let app = (newcomer as? MacWindow).map { WindowLeastSizes.shared.appLeastSize(pid: $0.macApp.pid) } ?? .zero
+    func own(_ window: Window, _ orientation: Orientation) -> CGFloat {
+        max(window.leastSize(orientation, rawGap: 0), window == newcomer ? (orientation == .h ? app.width : app.height) : 0)
+    }
+    guard own(newcomer, .h) <= shareAcross + 1, own(newcomer, .v) <= shareDown + 1 else { return false }
+    func least(_ window: Window, _ orientation: Orientation) -> CGFloat { max(own(window, orientation), leastSizeOfAnyWindow) }
     let width = columns.reduce(CGFloat(0)) { $0 + ($1.map { least($0, .h) }.max() ?? 0) } + gapAcross * CGFloat(columns.count - 1)
     return width <= room.width + 1 && columns.allSatisfy { column in
         column.reduce(CGFloat(0)) { $0 + least($1, .v) } + gapDown * CGFloat(column.count - 1) <= room.height + 1
