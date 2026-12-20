@@ -151,13 +151,35 @@ final class MacApp: AbstractApp {
 
     // todo merge together with detectNewWindows
     func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? {
-        let nativeWindowId = try await thread?.runInLoop(cm) { [pid, axApp, windows] job in
-            try axApp.threadGuarded.getIndividual(Ax.focusedWindowAttr).valueOrNil
-                .flatMap { try windows.threadGuarded.getOrRegisterAxWindow(windowId: $0.windowId, $0.ax.cast, pid, job) }?
-                .windowId
+        guard let thread else { return nil }
+        // Frame animation patch: every session asks the frontmost app for its focused window before anything else, so a
+        // busy frontmost app (a Unity editor compiling) cost each session a second here too. It's asked briefly in the
+        // same way as for its window list (see RefreshPatience).
+        let patience = RefreshPatience.forApp(lastNoAnswer: lastNoAnswer, now: CFAbsoluteTimeGetCurrent())
+        let listTimeout = patience.listTimeout
+        let answer = try await thread.runInLoop(cm, ifStartedWithin: patience.startWithin) { @Sendable [pid, axApp, windows] job -> ResOrTimeout<UInt32?> in
+            if let listTimeout { AXUIElementSetMessagingTimeout(axApp.threadGuarded, listTimeout) }
+            let focused = axApp.threadGuarded.getIndividual(Ax.focusedWindowAttr)
+            if listTimeout != nil { AXUIElementSetMessagingTimeout(axApp.threadGuarded, axMessagingTimeout) }
+            return switch focused {
+                case .succ(let it): .succ(try windows.threadGuarded.getOrRegisterAxWindow(windowId: it.windowId, it.ax.cast, pid, job)?.windowId)
+                case .fail: .succ(nil)
+                case .timeout: .timeout
+            }
+        } ?? .timeout
+        noteAnswer(answer, patience)
+        switch answer {
+            case .succ(let nativeWindowId?):
+                return try await MacWindow.getOrRegister(windowId: getOrRegisterOpaqueWindowId(nativeWindowId), macApp: self)
+            case .succ(nil):
+                return nil
+            case .timeout:
+                // A busy app can't move its own focus, so after a brief question its focused window is taken to be as it
+                // was. (After the full wait it's nil, as it always was.)
+                guard patience == .brief, let id = lastFocusedNativeWindowOpaqueId,
+                      let window = MacWindow.allWindowsMap[id], window.macApp === self else { return nil }
+                return window
         }
-        guard let nativeWindowId else { return nil }
-        return try await MacWindow.getOrRegister(windowId: getOrRegisterOpaqueWindowId(nativeWindowId), macApp: self)
     }
 
     @MainActor func nativeFocus(_ windowId: OpaqueWindowId) {
@@ -449,9 +471,18 @@ final class MacApp: AbstractApp {
         }
     }
 
-    /// Frame animation patch: when this app last let a complete refresh's question time out after the full wait (see
-    /// RefreshPatience).
+    /// Frame animation patch: when this app last let a question about its windows or its focused window time out after
+    /// the full wait (see RefreshPatience).
     @MainActor private(set) var lastNoAnswer: CFAbsoluteTime? = nil
+
+    /// Frame animation patch: an answer puts the app back to normal; a full-length wait that timed out (patience nil or
+    /// full) marks it as busy. See RefreshPatience.
+    @MainActor private func noteAnswer<T>(_ answer: ResOrTimeout<T>, _ patience: RefreshPatience?) {
+        switch answer {
+            case .succ: lastNoAnswer = nil
+            case .timeout: if patience != .brief { lastNoAnswer = CFAbsoluteTimeGetCurrent() }
+        }
+    }
 
     /// `patience`: frame animation patch. How long a complete refresh waits for this app (see RefreshPatience); nil to
     /// wait however long it takes, for a refresh of this app's own windows.
@@ -542,11 +573,7 @@ final class MacApp: AbstractApp {
         } else {
             try await thread.runInLoop(.cancellable, job)
         }
-        // Frame animation patch: see RefreshPatience.
-        switch refreshed {
-            case .succ: lastNoAnswer = nil
-            case .timeout: if patience != .brief { lastNoAnswer = CFAbsoluteTimeGetCurrent() }
-        }
+        noteAnswer(refreshed, patience)
         guard case .succ((var aliveOrInvisible, let fingerprints)) = refreshed else { return .timeout }
         bgTabsScheduledForPrune = []
         windowsCount = aliveOrInvisible.count

@@ -8,7 +8,8 @@ import Foundation
 /// a refresh's question time out in the last few seconds is now asked briefly instead. If it doesn't answer, its
 /// windows are taken to be as they were (as after any timeout). If it does, it's back to normal. Only a full-length wait
 /// that times out restarts the clock, so a busy app still gets the full second every few seconds and can't be left out
-/// for good by an answer that's just slow.
+/// for good by an answer that's just slow. The question every session starts with, the frontmost app's focused window,
+/// is asked the same way (MacApp.getFocusedWindow).
 ///
 /// Opens, closes, minimising and mouse drags of the busy app's own windows don't go through here: they refresh that
 /// app alone and wait for it as long as it takes (see refreshObs and MacApp.refreshWindowsNow).
