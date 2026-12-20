@@ -78,10 +78,7 @@ func applyAutolayoutShapes() {
         } else if newcomers.count == 1 && windows.count == 4 {
             // The fourth window goes under whichever window has a column to itself, so the two already stacked stay
             // where they are: [a | b/c] -> [a/new | b/c], and the mirrored [a/b | c] -> [a/b | c/new].
-            func isKept(_ node: TreeNode) -> Bool { (node as? Window).map { !ignored.contains($0.windowId) } ?? true }
-            let firstColumn = root.inhabitedChildren.first(where: isKept) as? TilingContainer
-            let isFirstColumnStacked = (firstColumn?.inhabitedChildren.filter(isKept).count ?? 0) == 2
-            order.insert(newcomers[0], at: isFirstColumnStacked ? 3 : 1)
+            order.insert(newcomers[0], at: isFirstColumnStacked(root, ignoring: ignored) ? 3 : 1)
         } else if newcomers.count == 2 && order.count == 2 {
             order = [order[0], newcomers[0], order[1], newcomers[1]] // [a | b] -> [a/new | b/new]: nobody changes side
         } else {
@@ -246,8 +243,7 @@ private func moveOpeningWindowsToEmptiestScreen() {
                 screen.rootTilingContainer.allInhabitedLeafWindowsRecursive.filter { $0 != window }
             }
             func takes(_ screen: Workspace) -> Bool {
-                let others = others(screen)
-                return others.count < maxWindowsPerScreen && hasRoom(on: screen, for: others + [window])
+                others(screen).count < maxWindowsPerScreen && hasRoom(on: screen, for: window)
             }
             let countHere = others(workspace).count
             let fitsHere = takes(workspace)
@@ -349,7 +345,7 @@ private func moveNewWindowsThatDontFit() {
         let target = screens
             .filter({ $0 != workspace })
             .map({ ($0, $0.rootTilingContainer.allInhabitedLeafWindowsRecursive) })
-            .filter({ $0.1.count < maxWindowsPerScreen && hasRoom(on: $0.0, for: $0.1 + [window]) })
+            .filter({ $0.1.count < maxWindowsPerScreen && hasRoom(on: $0.0, for: window) })
             .min(by: { $0.1.count < $1.1.count })?.0
         guard let target else { continue }
         logAnimated("window=\(window.windowId) doesn't fit on \(workspace.name) beside the others; moving it to \(target.name)")
@@ -386,24 +382,24 @@ private func doWindowsFit(on workspace: Workspace) -> Bool {
     return fits(workspace.rootTilingContainer, width: room.width, height: room.height)
 }
 
-/// Whether `windows` would all fit on `workspace` in the shape for that many, the last of them arriving there: in the
-/// slot a newcomer gets (2 -> right, 3 -> bottom right, 4 -> bottom left; the big window on the left of three is
-/// taken as no bigger than the rest). The newcomer needs no more than its equal share: given less, it would lie over
-/// its neighbour until what it needs had been found out. The others need no more than they've shown they need, and at
-/// least what the layout leaves any window: a Fork that won't go narrower than 752 (16 more than half the laptop)
-/// still leaves room for a window beside it.
+/// Whether `newcomer` would fit on `workspace` beside the windows there, in the slot the next pass would give it
+/// (`slotsWithNewcomer`). The newcomer needs no more than its equal share: given less, it would lie over its neighbour
+/// until what it needs had been found out. The others need no more than they've shown they need, and at least what the
+/// layout leaves any window: a Fork that won't go narrower than 752 (16 more than half the laptop) still leaves room for
+/// a window beside it.
 @MainActor
-private func hasRoom(on workspace: Workspace, for windows: [Window]) -> Bool {
-    guard let newcomer = windows.last, windows.count <= maxWindowsPerScreen else { return false }
+private func hasRoom(on workspace: Workspace, for newcomer: Window) -> Bool {
+    let slots = slotsWithNewcomer(workspace.rootTilingContainer, newcomer)
+    guard slots.count <= maxWindowsPerScreen else { return false }
     let gaps = ResolvedGaps(gaps: config.gaps, monitor: workspace.workspaceMonitorInfo)
     let room = workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
     let gapAcross = CGFloat(gaps.inner.horizontal), gapDown = CGFloat(gaps.inner.vertical)
-    let others = windows.dropLast()
-    let columns: [[Window]] = switch others.count {
-        case 0: [[newcomer]]
-        case 1: [[others[0]], [newcomer]]
-        case 2: [[others[0]], [others[1], newcomer]]
-        default: [[others[0], newcomer], [others[1], others[2]]]
+    // The columns `arrange` builds.
+    let columns: [[Window]] = switch slots.count {
+        case 1: [slots]
+        case 2: [[slots[0]], [slots[1]]]
+        case 3: [[slots[0]], [slots[1], slots[2]]]
+        default: [[slots[0], slots[1]], [slots[2], slots[3]]]
     }
     let newcomerColumn = columns.first { $0.contains(newcomer) } ?? []
     let shareAcross = (room.width - gapAcross * CGFloat(columns.count - 1)) / CGFloat(columns.count)
@@ -414,6 +410,30 @@ private func hasRoom(on workspace: Workspace, for windows: [Window]) -> Bool {
     return width <= room.width + 1 && columns.allSatisfy { column in
         column.reduce(CGFloat(0)) { $0 + least($1, .v) } + gapDown * CGFloat(column.count - 1) <= room.height + 1
     }
+}
+
+/// The windows of `root` in slot order with `newcomer` where the next pass would put it (applyAutolayoutShapes): back
+/// in the slot it left, for one coming back to its screen; the fourth under whichever window has a column to itself; otherwise last.
+@MainActor
+private func slotsWithNewcomer(_ root: TilingContainer, _ newcomer: Window) -> [Window] {
+    let ignored: Set<OpaqueWindowId> = [newcomer.windowId]
+    var order = slotOrder(root, ignoring: ignored)
+    if let returning = returningSlots[newcomer.windowId], newcomer.nodeWorkspace === root.nodeWorkspace { // its home
+        order.insert(newcomer, at: min(returning.slot, order.count))
+    } else if order.count == 3 {
+        order.insert(newcomer, at: isFirstColumnStacked(root, ignoring: ignored) ? 3 : 1)
+    } else {
+        order.append(newcomer)
+    }
+    return order
+}
+
+/// Whether the first column of a screen of three is the one with two windows in it ([a/b | c] rather than [a | b/c]).
+@MainActor
+private func isFirstColumnStacked(_ root: TilingContainer, ignoring ignored: Set<OpaqueWindowId>) -> Bool {
+    func isKept(_ node: TreeNode) -> Bool { (node as? Window).map { !ignored.contains($0.windowId) } ?? true }
+    let firstColumn = root.inhabitedChildren.first(where: isKept) as? TilingContainer
+    return (firstColumn?.inhabitedChildren.filter(isKept).count ?? 0) == 2
 }
 
 /// The windows in slot order: [top left, bottom left, top right, bottom right] when the screen is in the corners shape,
