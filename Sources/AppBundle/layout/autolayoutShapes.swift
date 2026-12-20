@@ -6,10 +6,9 @@ import Common
 // before each layout pass, so a change re-tiles (and slides) once:
 //   1 window: full screen   2: side by side   3: one big on the left, two stacked on the right
 //   4: one in each corner
-// A window that opens (a new one, or one restored from the Dock) goes to the visible screen with the fewest windows;
-// when that's a tie with the screen it opened on, it stays there. A new window opened from one of its app's windows (a
-// second browser window, a project opened from an IDE) stays on the screen that window is on, unless that's full. A
-// window dropped on a screen by the mouse (a tab torn off) stays where it was dropped.
+// A new window goes to the screen the Dock is on, unless that's full. Such a window, and one restored from the Dock,
+// goes to the visible screen with the fewest windows; when that's a tie with the screen it opened on, it stays there.
+// A window dropped on a screen by the mouse (a tab torn off) stays where it was dropped.
 // A fifth window arriving on a screen moves to the visible screen with the fewest windows, if one has fewer than 4;
 // when every screen is full it floats instead.
 // A window that has just arrived on a screen its windows can't all fit on (windows that won't go narrower than half a
@@ -209,30 +208,41 @@ func autolayoutWindowOpened(_ window: Window, isNew: Bool) {
     openingWindows[window.windowId] = isNew
 }
 
-/// A window that has just opened goes to the visible screen with the fewest windows, unless the screen it opened on
-/// has no more than that. Only tiled windows: a dialog stays by the window it belongs to. A new window that opened on a
-/// screen where its app already has a window was opened from that window, and stays beside it (when that makes the
-/// screen too full, moveOverflowingNewWindows passes it on).
+/// A new window goes to the screen the Dock is on (whichever screen it opened on, even beside a window of its own app),
+/// if that screen has a free slot. Otherwise, and for a window restored from the Dock, it goes to the visible screen
+/// with the fewest windows, unless the screen it opened on has no more than that. Only tiled windows: a dialog stays by
+/// the window it belongs to.
 @MainActor
 private func moveOpeningWindowsToEmptiestScreen() {
     defer { openingWindows = [:] }
     guard !openingWindows.isEmpty else { return }
     let screens = Workspace.all.filter { $0.isVisible && tiledWindowsByWorkspace[$0.name] != nil }
+    let dock = dockScreen(among: screens)
     for workspace in screens {
         let windows = workspace.rootTilingContainer.allInhabitedLeafWindowsRecursive
         for window in windows {
             guard let isNew = openingWindows[window.windowId] else { continue }
-            if isNew, let sibling = windows.first(where: { $0 != window && $0.app.pid == window.app.pid && openingWindows[$0.windowId] == nil }) {
-                logAnimated("window=\(window.windowId) opened on \(workspace.name) beside window=\(sibling.windowId) of its app; stays")
+            func others(_ screen: Workspace) -> [Window] {
+                screen.rootTilingContainer.allInhabitedLeafWindowsRecursive.filter { $0 != window }
+            }
+            func takes(_ screen: Workspace) -> Bool {
+                let others = others(screen)
+                return others.count < maxWindowsPerScreen
+            }
+            let countHere = others(workspace).count
+            let target: Workspace
+            if isNew, let dock, dock == workspace {
+                continue // a full screen passes it on (moveOverflowingNewWindows), as one it doesn't fit on does
+            } else if isNew, let dock, takes(dock) {
+                target = dock
+            } else if let emptiest = screens.filter({ $0 != workspace && takes($0) }).min(by: { others($0).count < others($1).count }),
+                      others(emptiest).count < countHere
+            {
+                target = emptiest
+            } else {
                 continue
             }
-            func count(_ screen: Workspace) -> Int {
-                screen.rootTilingContainer.allInhabitedLeafWindowsRecursive.count { $0 != window }
-            }
-            let countHere = count(workspace)
-            guard let target = screens.filter({ $0 != workspace }).min(by: { count($0) < count($1) }), count(target) < countHere
-            else { continue }
-            logAnimated("window=\(window.windowId) opened on \(workspace.name) (\(countHere) others); moving it to \(target.name) (\(count(target)))")
+            logAnimated("window=\(window.windowId) opened on \(workspace.name) (\(countHere) others); moving it to \(target.name) (\(others(target).count))\(target == dock ? ", the Dock's screen" : "")")
             let wasFocused = window == globalFocus.windowOrNil
             window.bind(to: target.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
             tiledWindowsByWorkspace[target.name]?.remove(window.windowId) // a newcomer there, so the shape takes it in
@@ -240,6 +250,18 @@ private func moveOpeningWindowsToEmptiestScreen() {
             if wasFocused { _ = window.focusWindow() }
         }
     }
+}
+
+/// The visible screen the Dock is on: the one whose usable room stops short of its bottom, left or right edge (the menu
+/// bar only takes the top; a hidden Dock still keeps a few points). With none (the Dock out of sight for a macOS full
+/// screen Space), the main screen, where the Dock is unless "Displays have separate Spaces" lets it move.
+@MainActor
+private func dockScreen(among screens: [Workspace]) -> Workspace? {
+    screens.first { screen in
+        let info = screen.workspaceMonitorInfo
+        return info.visibleRect.maxY < info.rect.maxY - 0.5 || info.visibleRect.minX > info.rect.minX + 0.5 ||
+            info.visibleRect.maxX < info.rect.maxX - 0.5
+    } ?? screens.first { $0.workspaceMonitorInfo.isMain }
 }
 
 /// A window that just arrived on a full screen moves to the visible screen with the fewest windows, or floats if every
