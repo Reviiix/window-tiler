@@ -224,10 +224,11 @@ func autolayoutWindowOpened(_ window: Window, isNew: Bool) {
     openingWindows[window.windowId] = isNew
 }
 
-/// A new window goes to the screen the Dock is on (whichever screen it opened on, even beside a window of its own app),
-/// if that screen has a free slot and room for it beside its windows. Otherwise, and for a window restored from the
-/// Dock, it goes to the visible screen with the fewest windows that has room for it, unless the screen it opened on
-/// has room for it too and no more windows than that. (Left on a screen it doesn't fit, it was only moved on a pass
+/// A new window, or one restored from the Dock, goes to the screen the Dock is on (whichever screen it opened or was
+/// minimised on, even beside a window of its own app), if that screen has a free slot and room for it beside its
+/// windows: that's where Leon is looking when he clicks the Dock. Otherwise it goes to the visible screen with the
+/// fewest windows that has room for it, unless the screen it opened on has room for it too and no more windows than
+/// that. (Left on a screen it doesn't fit, it was only moved on a pass
 /// later, by moveNewWindowsThatDontFit, after lying over its neighbour.) Only tiled windows: a dialog stays by the window it belongs to. Room is judged from the sizes
 /// windows have shown they need (WindowLeastSizes): a Unity editor (875 wide at least) sent into a half of the laptop
 /// (736) lay over its neighbour, then squeezed it.
@@ -250,22 +251,22 @@ private func moveOpeningWindowsToEmptiestScreen() {
             let countHere = others(workspace).count
             let fitsHere = takes(workspace)
             let target: Workspace
-            if isNew, let dock, dock != workspace, takes(dock) {
+            if let dock, dock != workspace, takes(dock) {
                 target = dock
-            } else if isNew, dock == workspace, fitsHere {
+            } else if dock == workspace, fitsHere {
                 continue
             } else if let emptiest = screens.filter({ $0 != workspace && takes($0) }).min(by: { others($0).count < others($1).count }),
                       !fitsHere || others(emptiest).count < countHere
             {
                 target = emptiest
             } else {
-                if isNew, let dock, dock != workspace {
+                if let dock, dock != workspace {
                     let slots = slotsWithNewcomer(dock.rootTilingContainer, window).map(\.windowId)
-                    logAnimated("window=\(window.windowId) opened on \(workspace.name) (\(countHere) others); no room on the Dock's screen \(dock.name) in \(slots); stays")
+                    logAnimated("window=\(window.windowId) \(isNew ? "opened" : "restored") on \(workspace.name) (\(countHere) others); no room on the Dock's screen \(dock.name) in \(slots); stays")
                 }
                 continue
             }
-            logAnimated("window=\(window.windowId) opened on \(workspace.name) (\(countHere) others); moving it to \(target.name) (\(others(target).count))\(target == dock ? ", the Dock's screen" : "")")
+            logAnimated("window=\(window.windowId) \(isNew ? "opened" : "restored") on \(workspace.name) (\(countHere) others); moving it to \(target.name) (\(others(target).count))\(target == dock ? ", the Dock's screen" : "")")
             let wasFocused = window == globalFocus.windowOrNil
             window.bind(to: target.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
             tiledWindowsByWorkspace[target.name]?.remove(window.windowId) // a newcomer there, so the shape takes it in
