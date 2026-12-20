@@ -5,12 +5,18 @@
 //                         that long to draw (a heavy app). late: a frame set from outside is only applied
 //                         that much later (an app that's slow to get to its messages). tabs: joins the app's tab group.
 //                         like: opens exactly on top of that window, as a JetBrains IDE opens a second project.
-//                         hideonclose: the red button only hides the window, as Slack's does.
+//                         hideonclose: the red button only hides the window, as Slack's does; 2: hides the whole app,
+//                         as Unity Hub's does; 3: and the app is brought forward again 50 ms later, showing it
+//                         (a press that started bringing it forward and finished late).
 //   close|min|unmin|fs|front <cgId>      close, minimise, un-minimise, toggle native full screen, bring to front
 //   tab <cgId>                           open a new window as a tab of that one -> logs "open <newId>"
 //   bubble <cgId> [count=5] [ms=500]     a link-preview bubble like a browser's (a 242x22 borderless window that says it's
 //                                        a help tag) shown at the bottom left of that window count times, ms each
 //   hide | unhide | quit
+//   busy [ms=1000]                       holds the main thread that long, as a busy Unity editor does: accessibility
+//                                        gets no answer from it meanwhile
+//   refusequit                           from now on Quit is refused (logs "refused quit"), so the app can be watched
+//                                        after Window Tiler has tried to quit it. Hiding and unhiding log "hidden"/"shown".
 import AppKit
 /// A borderless window that tells accessibility it's a help tag, as a browser's link-preview bubble does.
 final class HelpTagWindow: NSWindow {
@@ -36,7 +42,14 @@ final class LateWindow: NSWindow {
     var lateMs = 0; private var isApplyingLate = false
     // The red button only hides the window, as Electron apps (Slack) and Fork do.
     var hidesOnClose = false
-    override func performClose(_ sender: Any?) { if hidesOnClose { orderOut(nil) } else { super.performClose(sender) } }
+    var hidesAppOnClose = false, comesBackOnClose = false
+    // The red button calls close() straight away (not performClose), so that's where it's caught.
+    override func close() {
+        if hidesAppOnClose {
+            NSApp.hide(nil)
+            if comesBackOnClose { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { NSApp.activate(ignoringOtherApps: true) } }
+        } else if hidesOnClose { orderOut(nil) } else { super.close() }
+    }
     // A frame set through accessibility arrives here. "late" windows put it off, like a busy Chromium window.
     override func setFrame(_ frameRect: NSRect, display flag: Bool) {
         if lateMs > 0 && !isApplyingLate && !inLiveResize && isVisible {
@@ -60,6 +73,13 @@ final class LateWindow: NSWindow {
 final class Delegate: NSObject, NSApplicationDelegate {
     var windows: [NSWindow] = []; var offset: UInt64 = 0; var n = 0
     let colors: [NSColor] = [.systemRed, .systemGreen, .systemBlue, .systemOrange, .systemPurple, .systemTeal, .systemPink, .systemBrown]
+    var refusesQuit = false
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if refusesQuit { log("refused quit"); return .terminateCancel }
+        return .terminateNow
+    }
+    func applicationDidHide(_ notification: Notification) { log("hidden") }
+    func applicationDidUnhide(_ notification: Notification) { log("shown") }
     func applicationDidFinishLaunching(_ note: Notification) {
         Timer.scheduledTimer(withTimeInterval: 0.01, repeats: true) { [weak self] _ in self?.poll() }
         log("ready \(ProcessInfo.processInfo.processIdentifier)")
@@ -71,6 +91,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
         w.isReleasedWhenClosed = false; w.title = "\(ProcessInfo.processInfo.processName) \(n)"; w.backgroundColor = colors[n % colors.count]
         w.lateMs = o["late"] ?? 0
         w.hidesOnClose = o["hideonclose"] == 1
+        w.hidesAppOnClose = (o["hideonclose"] ?? 0) >= 2
+        w.comesBackOnClose = o["hideonclose"] == 3
         w.tabbingMode = o["tabs"] == 1 ? .preferred : .disallowed
         if o["tabs"] == 1 { w.tabbingIdentifier = "testapp" }
         if o["minw"] != nil || o["minh"] != nil { w.contentMinSize = NSSize(width: o["minw"] ?? 100, height: o["minh"] ?? 100) }
@@ -119,7 +141,9 @@ final class Delegate: NSObject, NSApplicationDelegate {
                     }
                 case "hide": NSApp.hide(nil); log("did hide")
                 case "unhide": NSApp.unhide(nil); NSApp.activate(ignoringOtherApps: true); log("did unhide")
-                case "quit": NSApp.terminate(nil)
+                case "busy": usleep(UInt32((p.dropFirst().first.flatMap { Int($0) } ?? 1000) * 1000)); log("was busy")
+                case "refusequit": refusesQuit = true; log("did refusequit")
+                case "quit": refusesQuit = false; NSApp.terminate(nil)
                 default: break
             }
         }

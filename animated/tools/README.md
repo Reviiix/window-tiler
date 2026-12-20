@@ -47,6 +47,7 @@ quit if the tool launched it.
 | `tabmin.sh [monitor] [tabs]` | Minimises and restores a tab group beside a plain window: the group should come back to its slot on the same screen, its background tabs never get tiles, and nothing else move. |
 | `sameframe.sh [monitor]` | A second window opened exactly on top of the first, as a JetBrains IDE opens a second project: each should get a tile of its own, with no hand-overs between them. |
 | `closequit.sh [monitor]` | The red button: closing one of two windows leaves the app open, the last one (or one that only hides, as Slack's does) quits it, and one beside a minimised window doesn't. |
+| `hubclose.sh [monitor] [plain\|behind\|back\|hub]` | A test app whose red button hides the whole app, as Unity Hub's does: it should stay hidden (and be asked to quit). `back` shows it again 50 ms later, `hub` runs it as a Unity Hub (needs a Unity editor open), which should be hidden again. |
 | `dockscreen.sh [from]` | Opens test windows with focus on another screen: each should open on the Dock's screen, a second one of the same app too, and one too wide for a share of it on a screen with room. |
 | `toowide.sh [monitor]` | A window that won't go narrower than 60% of that screen, opened beside what's on it: it should move to a screen with room for it and overlap nothing. |
 | `report.sh [--titles] [lines]` | Everything a bug report needs (versions, screens, windows, config, the end of the debug log) as Markdown, for the bug report form: `report.sh \| pbcopy`. |

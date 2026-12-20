@@ -12,7 +12,26 @@ import os
 // while a Unity editor is open (quitting the Hub closes them), a browser while one of its installed web apps is
 // (quitting Brave closes its YouTube Music), and with Window Tiler disabled the red button is macOS's alone.
 
-struct PressedCloseButton: Sendable { let pid: pid_t; let windowId: UInt32 }
+struct PressedCloseButton: Sendable {
+    let pid: pid_t
+    let windowId: UInt32
+    /// When the button was pressed (when it was looked for, straight after), and how many presses there had been.
+    var pressedAt: ContinuousClock.Instant = .now
+    var pressNumber = pressCount.withLock { $0 }
+}
+
+/// Mouse presses counted, so a window or app coming back can be told to be the user's doing or not.
+private let pressCount = OSAllocatedUnfairLock(initialState: 0)
+
+/// When each app last hid itself (NSWorkspace's notice, by pid). The main thread can be held up for a second by a busy
+/// app, and an app can hide and be shown again in that time: by the time it's looked at, it has never been hidden.
+@MainActor private var hiddenAt: [pid_t: ContinuousClock.Instant] = [:]
+
+/// From GlobalObserver, as an app hides.
+@MainActor
+func noteAppHid(_ app: NSRunningApplication) {
+    hiddenAt[app.processIdentifier] = .now
+}
 
 /// The red button pressed by the mouse button that's down, found while it's still there: by the time the button is
 /// let go, the window may be gone. Set from the press tap's thread, taken on the main actor when the button is let go.
@@ -56,6 +75,7 @@ private func closeButtonTapCallback(_ proxy: CGEventTapProxy, _ type: CGEventTyp
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap = unsafe closeButtonTap { CGEvent.tapEnable(tap: tap, enable: true) }
         case .leftMouseDown:
+            pressCount.withLock { $0 += 1 }
             let at = event.location
             let lookup = startCloseButtonLookup(at: at, pressedAt: ProcessInfo.processInfo.systemUptime)
             closeButtonUnderPress.withLock { $0 = (at, lookup) }
@@ -68,6 +88,7 @@ private func closeButtonTapCallback(_ proxy: CGEventTapProxy, _ type: CGEventTyp
 /// From GlobalObserver's press monitor: starts the lookup there only when the tap isn't running.
 func noteMouseDownWithoutCloseButtonTap(at point: Point, pressedAt: TimeInterval) {
     guard !isCloseButtonTapOn.withLock({ $0 }) else { return }
+    pressCount.withLock { $0 += 1 }
     let at = CGPoint(x: point.x, y: point.y)
     let lookup = startCloseButtonLookup(at: at, pressedAt: pressedAt)
     closeButtonUnderPress.withLock { $0 = (at, lookup) }
@@ -124,11 +145,13 @@ private func quitAppOnceItsWindowHasGone(_ pressed: PressedCloseButton, cause: S
         guard TrayMenuModel.shared.isEnabled, !nsApp.isTerminated else { return }
         // An app that hides itself instead of closing its last window (Unity Hub) is done with it too, except
         // Unity Hub while an editor runs: quitting the Hub closes the editors it opened.
-        if nsApp.isHidden {
+        let hidItself = nsApp.isHidden || hiddenAt[app.pid].map { $0 >= pressed.pressedAt } == true
+        if hidItself {
             if nsApp.bundleIdentifier == "com.unity3d.unityhub",
                !NSRunningApplication.runningApplications(withBundleIdentifier: unityEditorBundleId).isEmpty
             {
                 logAnimated("\(cause): Unity Hub hid itself, but an editor is open, so it's left running")
+                keepHidden(nsApp, after: pressed)
                 return
             }
             break
@@ -161,6 +184,24 @@ private func quitAppOnceItsWindowHasGone(_ pressed: PressedCloseButton, cause: S
 }
 
 private let unityEditorBundleId = "com.unity3d.UnityEditor5.x"
+
+/// Unity Hub, hidden by its own red button, could be shown again straight away: a press on the red button of a Hub
+/// that isn't in front brings it forward too, and with a Unity editor busy, that can finish after the Hub has hidden,
+/// showing it again. The red button seemed to do nothing until it was pressed a second time (with the Hub in front by
+/// then). For two seconds after the press, a Hub that comes back with no other press in between is hidden again.
+@MainActor
+private func keepHidden(_ nsApp: NSRunningApplication, after pressed: PressedCloseButton) {
+    Task.startUnstructured { @MainActor in
+        while pressed.pressedAt.duration(to: .now) < .seconds(2) {
+            try await Task.sleep(for: .milliseconds(100))
+            if nsApp.isTerminated || pressCount.withLock({ $0 }) != pressed.pressNumber { return }
+            if !nsApp.isHidden {
+                logAnimated("red button: \(nsApp.localizedName ?? "?") was shown again with no press since; hiding it again")
+                nsApp.hide()
+            }
+        }
+    }
+}
 
 /// Where each Chromium browser keeps its data when it isn't started with a --user-data-dir of its own.
 private let chromiumDefaultDataDirs = [

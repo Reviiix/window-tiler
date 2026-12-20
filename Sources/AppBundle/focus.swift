@@ -90,8 +90,8 @@ extension Window {
 extension Workspace {
     @MainActor func focusWorkspace() -> Bool { setFocus(to: toLiveFocus()) }
 
-    func toLiveFocus() -> LiveFocus {
-        if let wd = mostRecentWindowRecursive {
+    @MainActor func toLiveFocus() -> LiveFocus {
+        if let wd = mostRecentShownAppsWindowRecursive { // frame animation patch: was mostRecentWindowRecursive
             LiveFocus(windowOrNil: wd, workspace: self)
         } else {
             LiveFocus(windowOrNil: nil, workspace: self) // emptyWorkspace
