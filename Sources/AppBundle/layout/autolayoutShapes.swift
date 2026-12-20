@@ -338,7 +338,11 @@ private func moveNewWindowsThatDontFit() {
     let screens = Workspace.all.filter { $0.isVisible && tiledWindowsByWorkspace[$0.name] != nil }
     for workspace in screens {
         let windows = workspace.rootTilingContainer.allInhabitedLeafWindowsRecursive
-        guard windows.count > 1, !doWindowsFit(on: workspace) else { continue }
+        // Not a screen a window has just been sent to: it isn't in its shape yet (the window is in a column of its own
+        // at the end), and judged like that it didn't fit when it would once arranged, and another window was moved
+        // away. It's judged on the next pass.
+        let tiled = tiledWindowsByWorkspace[workspace.name] ?? []
+        guard windows.count > 1, windows.allSatisfy({ tiled.contains($0.windowId) }), !doWindowsFit(on: workspace) else { continue }
         // The newest; of ones that came together (Window Tiler starting), the last in slot order.
         guard let window = windows.reversed()
             .filter({ arrivals[$0.windowId].map { now - $0.at < newcomerTime } ?? false })
