@@ -151,13 +151,35 @@ final class MacApp: AbstractApp {
 
     // todo merge together with detectNewWindows
     func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? {
-        let nativeWindowId = try await thread?.runInLoop(cm) { [pid, axApp, windows] job in
-            try axApp.threadGuarded.getIndividual(Ax.focusedWindowAttr).valueOrNil
-                .flatMap { try windows.threadGuarded.getOrRegisterAxWindow(windowId: $0.windowId, $0.ax.cast, pid, job) }?
-                .windowId
+        guard let thread else { return nil }
+        // Frame animation patch: every session asks the frontmost app for its focused window before anything else, so a
+        // busy frontmost app (a Unity editor compiling) cost each session a second here too. It's asked briefly in the
+        // same way as for its window list (see RefreshPatience).
+        let patience = RefreshPatience.forApp(lastNoAnswer: lastNoAnswer, now: CFAbsoluteTimeGetCurrent())
+        let listTimeout = patience.listTimeout
+        let answer = try await thread.runInLoop(cm, ifStartedWithin: patience.startWithin) { @Sendable [pid, axApp, windows] job -> ResOrTimeout<UInt32?> in
+            if let listTimeout { AXUIElementSetMessagingTimeout(axApp.threadGuarded, listTimeout) }
+            let focused = axApp.threadGuarded.getIndividual(Ax.focusedWindowAttr)
+            if listTimeout != nil { AXUIElementSetMessagingTimeout(axApp.threadGuarded, axMessagingTimeout) }
+            return switch focused {
+                case .succ(let it): .succ(try windows.threadGuarded.getOrRegisterAxWindow(windowId: it.windowId, it.ax.cast, pid, job)?.windowId)
+                case .fail: .succ(nil)
+                case .timeout: .timeout
+            }
+        } ?? .timeout
+        noteAnswer(answer, patience)
+        switch answer {
+            case .succ(let nativeWindowId?):
+                return try await MacWindow.getOrRegister(windowId: getOrRegisterOpaqueWindowId(nativeWindowId), macApp: self)
+            case .succ(nil):
+                return nil
+            case .timeout:
+                // A busy app can't move its own focus, so after a brief question its focused window is taken to be as it
+                // was. (After the full wait it's nil, as it always was.)
+                guard patience == .brief, let id = lastFocusedNativeWindowOpaqueId,
+                      let window = MacWindow.allWindowsMap[id], window.macApp === self else { return nil }
+                return window
         }
-        guard let nativeWindowId else { return nil }
-        return try await MacWindow.getOrRegister(windowId: getOrRegisterOpaqueWindowId(nativeWindowId), macApp: self)
     }
 
     @MainActor func nativeFocus(_ windowId: OpaqueWindowId) {
@@ -415,10 +437,12 @@ final class MacApp: AbstractApp {
             @MainActor func refreshTheApp(_ app: MacApp) {
                 group.addTask { @Sendable @MainActor in
                     let start = CFAbsoluteTimeGetCurrent()
-                    let result = try await app.refreshAndGetAliveWindowIds(frontmostAppBundleId: frontmostAppBundleId)
+                    let patience = RefreshPatience.forApp(lastNoAnswer: app.lastNoAnswer, now: start)
+                    let result = try await app.refreshAndGetAliveWindowIds(frontmostAppBundleId: frontmostAppBundleId, patience: patience)
                     let took = CFAbsoluteTimeGetCurrent() - start
                     if took > 0.15 || result == .timeout {
-                        logAnimated("refresh of \(app.nsApp.localizedName ?? "?") pid=\(app.pid) took \(Int(took * 1000)) ms\(result == .timeout ? ": no answer" : "")")
+                        let noAnswer = patience == .brief ? ": no answer (busy lately, asked briefly)" : ": no answer"
+                        logAnimated("refresh of \(app.nsApp.localizedName ?? "?") pid=\(app.pid) took \(Int(took * 1000)) ms\(result == .timeout ? noAnswer : "")")
                     }
                     return (MainActorRef.init(app), result)
                 }
@@ -447,79 +471,109 @@ final class MacApp: AbstractApp {
         }
     }
 
-    @MainActor private func refreshAndGetAliveWindowIds(frontmostAppBundleId: String?) async throws -> ResOrTimeout<[OpaqueWindowId: WindowLifeStatus]> {
+    /// Frame animation patch: when this app last let a question about its windows or its focused window time out after
+    /// the full wait (see RefreshPatience).
+    @MainActor private(set) var lastNoAnswer: CFAbsoluteTime? = nil
+
+    /// Frame animation patch: an answer puts the app back to normal; a full-length wait that timed out (patience nil or
+    /// full) marks it as busy. See RefreshPatience.
+    @MainActor private func noteAnswer<T>(_ answer: ResOrTimeout<T>, _ patience: RefreshPatience?) {
+        switch answer {
+            case .succ: lastNoAnswer = nil
+            case .timeout: if patience != .brief { lastNoAnswer = CFAbsoluteTimeGetCurrent() }
+        }
+    }
+
+    /// `patience`: frame animation patch. How long a complete refresh waits for this app (see RefreshPatience); nil to
+    /// wait however long it takes, for a refresh of this app's own windows.
+    @MainActor private func refreshAndGetAliveWindowIds(
+        frontmostAppBundleId: String?,
+        patience: RefreshPatience? = nil,
+    ) async throws -> ResOrTimeout<[OpaqueWindowId: WindowLifeStatus]> {
         if nsApp.isTerminated {
             await destroy()
             return .succ([:])
         }
         guard let thread else { return .succ([:]) }
-        let refreshed = try await thread
-            .runInLoop(.cancellable) { [nsApp, pid, windows, axApp, bgTabsScheduledForPrune] (job) -> ResOrTimeout<([UInt32: WindowLifeStatus], [UInt32: AxNativeTabGroupFingerprint])> in
-                let axWindows: [WindowIdAndAxUiElement]
-                var didListAxWindows = false // frame animation patch: ghost window check below needs a real list
-                switch axApp.threadGuarded.getIndividual(Ax.windowsAttr) {
-                    case .succ(let it): axWindows = it; didListAxWindows = true
-                    case .fail: axWindows = []
-                    case .timeout: return .timeout
-                }
-                var aliveOrInvisible: [UInt32: AxWindow] = windows.threadGuarded.filter { !bgTabsScheduledForPrune.contains($0.key) }
-                // Second line of defence against lock screen. See the first line of defence: closedWindowsCache
-                // Second and third lines of defence are technically needed only to avoid potential flickering
-                if frontmostAppBundleId != lockScreenAppBundleId {
-                    aliveOrInvisible = try aliveOrInvisible.filter {
-                        try job.checkCancellation()
-                        return switch $0.value.ax.containingNativeWindowId() {
-                            case .succ, .timeout: true
-                            case .fail: false
-                        }
-                    }
-                }
-
-                var aliveWindowIds: Set<UInt32> = []
-                for (id, window) in axWindows {
-                    try job.checkCancellation()
-                    try aliveOrInvisible.getOrRegisterAxWindow(windowId: id, window, pid, job)
-                    aliveWindowIds.insert(id)
-                }
-
-                // Frame animation patch: some apps (Fork, for example) hide a window when it's closed instead of
-                // destroying it, so its AX element never dies and Window Tiler keeps an empty tile for it forever. Treat a
-                // window as closed when its app no longer lists it, it isn't on screen although it's on the Space being
-                // shown (so not a window left behind while an app is in macOS full screen on its own Space), and it
-                // isn't minimised or in native fullscreen (windows Window Tiler hides in a corner are still listed and on
-                // screen).
-                if didListAxWindows && !experimentalNativeTabs && !nsApp.isHidden {
-                    let unlisted = aliveOrInvisible.keys.filter { !aliveWindowIds.contains($0) }
-                    if !unlisted.isEmpty {
-                        // (Asked on Window Tiler's own window server connection: this is the app's thread, not the
-                        // main one; see windowServer.swift.)
-                        let shownSpaces = windowServerShownSpaces()
-                        for id in unlisted where isWindowServerOrderedIn(id) == false {
-                            if shownSpaces.isDisjoint(with: windowServerSpaces(id)) { continue }
-                            guard let ax = aliveOrInvisible[id]?.ax else { continue }
-                            // Only a window that says it's neither: one that doesn't answer in time is kept.
-                            let (isMinimized, isFullscreen) = ax.getMultiple(Ax.minimizedAttr, Ax.isFullscreenAttr)
-                            if case .timeout = isMinimized { continue }
-                            if isMinimized.valueOrNil == true || isFullscreen.valueOrNil == true { continue }
-                            aliveOrInvisible.removeValue(forKey: id)
-                        }
-                    }
-                }
-
-                windows.threadGuarded = aliveOrInvisible
-                var statuses: [UInt32: WindowLifeStatus] = aliveOrInvisible.keys
-                    .associate(with: { it in !experimentalNativeTabs || aliveWindowIds.contains(it) ? .alive : .invisible })
-                // Frame animation patch: the background tabs of a macOS tab group (Fork, Terminal, Finder) aren't
-                // listed by their app and are on no Space at all. They're invisible: no tile, but kept in the tree.
-                if !experimentalNativeTabs && didListAxWindows && !nsApp.isHidden {
-                    for id in statuses.keys where !aliveWindowIds.contains(id) {
-                        guard windowServerSpaces(id).isEmpty, let ax = aliveOrInvisible[id]?.ax else { continue }
-                        if ax.getIndividual(Ax.minimizedAttr).valueOrNil == true { continue }
-                        statuses[id] = .invisible
-                    }
-                }
-                return .succ((statuses, aliveOrInvisible.mapValues(\.fingerprint)))
+        let listTimeout = patience?.listTimeout
+        let job = { @Sendable [nsApp, pid, windows, axApp, bgTabsScheduledForPrune] (job: RunLoopJob) throws -> ResOrTimeout<([UInt32: WindowLifeStatus], [UInt32: AxNativeTabGroupFingerprint])> in
+            let axWindows: [WindowIdAndAxUiElement]
+            var didListAxWindows = false // frame animation patch: ghost window check below needs a real list
+            // Frame animation patch: an app that has just let a question time out is given less time to list its
+            // windows (on its own thread, so no other question to it is affected).
+            if let listTimeout { AXUIElementSetMessagingTimeout(axApp.threadGuarded, listTimeout) }
+            let listed = axApp.threadGuarded.getIndividual(Ax.windowsAttr)
+            if listTimeout != nil { AXUIElementSetMessagingTimeout(axApp.threadGuarded, axMessagingTimeout) }
+            switch listed {
+                case .succ(let it): axWindows = it; didListAxWindows = true
+                case .fail: axWindows = []
+                case .timeout: return .timeout
             }
+            var aliveOrInvisible: [UInt32: AxWindow] = windows.threadGuarded.filter { !bgTabsScheduledForPrune.contains($0.key) }
+            // Second line of defence against lock screen. See the first line of defence: closedWindowsCache
+            // Second and third lines of defence are technically needed only to avoid potential flickering
+            if frontmostAppBundleId != lockScreenAppBundleId {
+                aliveOrInvisible = try aliveOrInvisible.filter {
+                    try job.checkCancellation()
+                    return switch $0.value.ax.containingNativeWindowId() {
+                        case .succ, .timeout: true
+                        case .fail: false
+                    }
+                }
+            }
+
+            var aliveWindowIds: Set<UInt32> = []
+            for (id, window) in axWindows {
+                try job.checkCancellation()
+                try aliveOrInvisible.getOrRegisterAxWindow(windowId: id, window, pid, job)
+                aliveWindowIds.insert(id)
+            }
+
+            // Frame animation patch: some apps (Fork, for example) hide a window when it's closed instead of
+            // destroying it, so its AX element never dies and Window Tiler keeps an empty tile for it forever. Treat a
+            // window as closed when its app no longer lists it, it isn't on screen although it's on the Space being
+            // shown (so not a window left behind while an app is in macOS full screen on its own Space), and it
+            // isn't minimised or in native fullscreen (windows Window Tiler hides in a corner are still listed and on
+            // screen).
+            if didListAxWindows && !experimentalNativeTabs && !nsApp.isHidden {
+                let unlisted = aliveOrInvisible.keys.filter { !aliveWindowIds.contains($0) }
+                if !unlisted.isEmpty {
+                    // (Asked on Window Tiler's own window server connection: this is the app's thread, not the
+                    // main one; see windowServer.swift.)
+                    let shownSpaces = windowServerShownSpaces()
+                    for id in unlisted where isWindowServerOrderedIn(id) == false {
+                        if shownSpaces.isDisjoint(with: windowServerSpaces(id)) { continue }
+                        guard let ax = aliveOrInvisible[id]?.ax else { continue }
+                        // Only a window that says it's neither: one that doesn't answer in time is kept.
+                        let (isMinimized, isFullscreen) = ax.getMultiple(Ax.minimizedAttr, Ax.isFullscreenAttr)
+                        if case .timeout = isMinimized { continue }
+                        if isMinimized.valueOrNil == true || isFullscreen.valueOrNil == true { continue }
+                        aliveOrInvisible.removeValue(forKey: id)
+                    }
+                }
+            }
+
+            windows.threadGuarded = aliveOrInvisible
+            var statuses: [UInt32: WindowLifeStatus] = aliveOrInvisible.keys
+                .associate(with: { it in !experimentalNativeTabs || aliveWindowIds.contains(it) ? .alive : .invisible })
+            // Frame animation patch: the background tabs of a macOS tab group (Fork, Terminal, Finder) aren't
+            // listed by their app and are on no Space at all. They're invisible: no tile, but kept in the tree.
+            if !experimentalNativeTabs && didListAxWindows && !nsApp.isHidden {
+                for id in statuses.keys where !aliveWindowIds.contains(id) {
+                    guard windowServerSpaces(id).isEmpty, let ax = aliveOrInvisible[id]?.ax else { continue }
+                    if ax.getIndividual(Ax.minimizedAttr).valueOrNil == true { continue }
+                    statuses[id] = .invisible
+                }
+            }
+            return .succ((statuses, aliveOrInvisible.mapValues(\.fingerprint)))
+        }
+        let refreshed = if let patience {
+            // Frame animation patch: not started in time means the app's thread is still stuck on earlier questions.
+            try await thread.runInLoop(.cancellable, ifStartedWithin: patience.startWithin, job) ?? .timeout
+        } else {
+            try await thread.runInLoop(.cancellable, job)
+        }
+        noteAnswer(refreshed, patience)
         guard case .succ((var aliveOrInvisible, let fingerprints)) = refreshed else { return .timeout }
         bgTabsScheduledForPrune = []
         windowsCount = aliveOrInvisible.count

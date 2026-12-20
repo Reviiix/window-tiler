@@ -5,6 +5,9 @@ import Foundation
 nonisolated(unsafe) var _experimentalNativeTabs: Bool? = nil
 var experimentalNativeTabs: Bool { unsafe _experimentalNativeTabs == true }
 
+/// How long an app gets to answer an accessibility question (macOS's default is 6 s).
+let axMessagingTimeout: Float = 1
+
 @MainActor public func initAppBundle() {
     Task.startUnstructured {
         initTerminationHandler()
@@ -13,7 +16,7 @@ var experimentalNativeTabs: Bool { unsafe _experimentalNativeTabs == true }
         initServerArgs()
         await waitForAccessibilityPermission_nonCancellable()
         // The default is 6 seconds. Change it to 1 second
-        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1)
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), axMessagingTimeout)
         if isDebug {
             await toggleReleaseServerIfDebug(.off)
             interceptTermination(SIGINT)
