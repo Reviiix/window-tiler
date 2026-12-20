@@ -68,6 +68,15 @@ extension TreeNode {
         self as? Window ?? _mruChildren.lazy.compactMap(\.mostRecentWindowRecursive).first
     }
 
+    /// Frame animation patch: the most recently used window that isn't one of a hidden app's. Focusing one of those
+    /// activates its app, which shows it again: when another window closed, focus went to Unity Hub's window, which
+    /// had just hidden itself from its red button, and brought the Hub back.
+    @MainActor var mostRecentShownAppsWindowRecursive: Window? {
+        if let window = self as? Window { return (window as? MacWindow)?.macApp.nsApp.isHidden == true ? nil : window }
+        if self is MacosHiddenAppsWindowsContainer { return nil }
+        return _mruChildren.lazy.compactMap(\.mostRecentShownAppsWindowRecursive).first
+    }
+
     var anyLeafWindowRecursive: Window? {
         if let window = self as? Window {
             return window
