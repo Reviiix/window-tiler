@@ -118,19 +118,20 @@ func autolayoutHome(of window: Window) -> Workspace? {
 func autolayoutWindowClosed(_ windowId: OpaqueWindowId) {
     savedSlots[windowId] = nil
     returningSlots[windowId] = nil
-    newWindowsTakenForTabs = newWindowsTakenForTabs.filter { $0.key != windowId && $0.value != windowId }
+    newWindowsTakenForTabs = newWindowsTakenForTabs.filter { $0.key != windowId && $0.value.window != windowId }
 }
 
 /// New windows that took another window's tile as soon as they opened, taken for the tab that came to the front of its
 /// group, by the window whose tile they took.
-@MainActor private var newWindowsTakenForTabs: [OpaqueWindowId: OpaqueWindowId] = [:]
+@MainActor private var newWindowsTakenForTabs: [OpaqueWindowId: (window: OpaqueWindowId, at: CFAbsoluteTime)] = [:]
 
 /// `windowId`, taken for a tab that went to the back, is still listed: it wasn't a tab (MacApp.applyWindowStatuses). A
 /// JetBrains IDE opens a second project's window exactly on top of the first, so the new window was taken for a tab
 /// and kept the first one's tile and screen. It's a new window after all, and goes where new windows go.
 @MainActor
 func autolayoutNotATab(_ windowId: OpaqueWindowId) {
-    guard let new = newWindowsTakenForTabs.removeValue(forKey: windowId) else { return }
+    // Found out a second after the hand-over; a later one is a real tab torn out of its group, or slow going to the back.
+    guard let (new, at) = newWindowsTakenForTabs.removeValue(forKey: windowId), CFAbsoluteTimeGetCurrent() - at < 3 else { return }
     logAnimated("window=\(new) took the tile of window=\(windowId), which wasn't a tab: it's a new window")
     openingWindows[new] = true
 }
@@ -194,7 +195,8 @@ private func gatherStrandedWindows() {
 /// hasn't really changed, so nothing moves.
 @MainActor
 func autolayoutWindowReplaced(_ old: OpaqueWindowId, by new: OpaqueWindowId) {
-    if openingWindows[new] == true { newWindowsTakenForTabs[old] = new }
+    newWindowsTakenForTabs = newWindowsTakenForTabs.filter { CFAbsoluteTimeGetCurrent() - $0.value.at < 3 }
+    if openingWindows[new] == true { newWindowsTakenForTabs[old] = (new, CFAbsoluteTimeGetCurrent()) }
     openingWindows[new] = nil // a tab keeps its group's tile rather than going to another screen
     var wasStillCounted = false
     for (name, ids) in tiledWindowsByWorkspace where ids.contains(old) {
