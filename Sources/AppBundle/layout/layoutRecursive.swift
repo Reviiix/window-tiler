@@ -200,9 +200,13 @@ extension TilingContainer {
         func share(_ i: Int, _ own: CGFloat) -> CGFloat {
             own + rawGap - (i == 0 ? rawGap / 2 : 0) - (i == children.count - 1 ? rawGap / 2 : 0)
         }
+        // Not a least size that's more than the whole row or column: no share makes it fit, and giving it all but
+        // leastSizeOfAnyWindow only crushed its neighbour (Terminal 156 high under a game window taller than the
+        // laptop). It stays as big as it is, and moveNewWindowsThatDontFit finds it a screen it fits on.
+        let length = sizes.reduce(0, +)
         let least: [CGFloat] = children.enumerated().map { i, child in
             let own = child.leastSize(orientation, rawGap: rawGap)
-            return own > 0 ? share(i, own) : 0
+            return own > 0 && own <= length ? share(i, own) : 0
         }
         let wanted: [CGFloat?] = children.enumerated().map { i, child in
             (child as? Window)?.lockedProportions.map { share(i, orientation == .h ? across * $0 : across / $0) }
@@ -270,7 +274,7 @@ let fittedShareKey = TreeNodeLocal<(orientation: Orientation, size: CGFloat, pas
 let tilesPassKey = TreeNodeLocal<Int>()
 
 /// Frame animation patch: what a window with no known limit is left with, at least, when a neighbour needs room.
-private let leastSizeOfAnyWindow: CGFloat = 160
+let leastSizeOfAnyWindow: CGFloat = 160
 
 /// Frame animation patch: gives the windows that keep their proportions the share that makes their tile that shape
 /// (`wanted`, nil for the others), so a video leaves no gap beside it. The other windows make up the difference in

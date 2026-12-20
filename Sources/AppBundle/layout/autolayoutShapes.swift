@@ -6,10 +6,10 @@ import Common
 // before each layout pass, so a change re-tiles (and slides) once:
 //   1 window: full screen   2: side by side   3: one big on the left, two stacked on the right
 //   4: one in each corner
-// A window that opens (a new one, or one restored from the Dock) goes to the visible screen with the fewest windows;
-// when that's a tie with the screen it opened on, it stays there. A new window opened from one of its app's windows (a
-// second browser window, a project opened from an IDE) stays on the screen that window is on, unless that's full. A
-// window dropped on a screen by the mouse (a tab torn off) stays where it was dropped.
+// A new window goes to the screen the Dock is on, unless that's full or has no room for it beside its windows. Such a
+// window, and one restored from the Dock, goes to the visible screen with the fewest windows that has room for it;
+// when that's a tie with the screen it opened on, it stays there. A window dropped on a screen by the mouse (a tab torn
+// off) stays where it was dropped.
 // A fifth window arriving on a screen moves to the visible screen with the fewest windows, if one has fewer than 4;
 // when every screen is full it floats instead.
 // A window that has just arrived on a screen its windows can't all fit on (windows that won't go narrower than half a
@@ -78,10 +78,7 @@ func applyAutolayoutShapes() {
         } else if newcomers.count == 1 && windows.count == 4 {
             // The fourth window goes under whichever window has a column to itself, so the two already stacked stay
             // where they are: [a | b/c] -> [a/new | b/c], and the mirrored [a/b | c] -> [a/b | c/new].
-            func isKept(_ node: TreeNode) -> Bool { (node as? Window).map { !ignored.contains($0.windowId) } ?? true }
-            let firstColumn = root.inhabitedChildren.first(where: isKept) as? TilingContainer
-            let isFirstColumnStacked = (firstColumn?.inhabitedChildren.filter(isKept).count ?? 0) == 2
-            order.insert(newcomers[0], at: isFirstColumnStacked ? 3 : 1)
+            order.insert(newcomers[0], at: isFirstColumnStacked(root, ignoring: ignored) ? 3 : 1)
         } else if newcomers.count == 2 && order.count == 2 {
             order = [order[0], newcomers[0], order[1], newcomers[1]] // [a | b] -> [a/new | b/new]: nobody changes side
         } else {
@@ -121,6 +118,22 @@ func autolayoutHome(of window: Window) -> Workspace? {
 func autolayoutWindowClosed(_ windowId: OpaqueWindowId) {
     savedSlots[windowId] = nil
     returningSlots[windowId] = nil
+    newWindowsTakenForTabs = newWindowsTakenForTabs.filter { $0.key != windowId && $0.value.window != windowId }
+}
+
+/// New windows that took another window's tile as soon as they opened, taken for the tab that came to the front of its
+/// group, by the window whose tile they took.
+@MainActor private var newWindowsTakenForTabs: [OpaqueWindowId: (window: OpaqueWindowId, at: CFAbsoluteTime)] = [:]
+
+/// `windowId`, taken for a tab that went to the back, is still listed: it wasn't a tab (MacApp.applyWindowStatuses). A
+/// JetBrains IDE opens a second project's window exactly on top of the first, so the new window was taken for a tab
+/// and kept the first one's tile and screen. It's a new window after all, and goes where new windows go.
+@MainActor
+func autolayoutNotATab(_ windowId: OpaqueWindowId) {
+    // Found out a second after the hand-over; a later one is a real tab torn out of its group, or slow going to the back.
+    guard let (new, at) = newWindowsTakenForTabs.removeValue(forKey: windowId), CFAbsoluteTimeGetCurrent() - at < 3 else { return }
+    logAnimated("window=\(new) took the tile of window=\(windowId), which wasn't a tab: it's a new window")
+    openingWindows[new] = true
 }
 
 @MainActor
@@ -133,9 +146,9 @@ func autolayoutWindowReturned(_ window: Window, to workspace: Workspace) {
 /// how the layout is reset by hand).
 @MainActor
 func autolayoutForgetShape(of workspace: Workspace) {
-    // And what this screen's windows were taken to need: found out again if it's still so.
+    // And what this screen's windows (and their apps) were taken to need: found out again if it's still so.
     for case let window as MacWindow in workspace.rootTilingContainer.allLeafWindowsRecursive {
-        if let id = window.macApp.nativeWindowId(of: window.windowId) { WindowLeastSizes.shared.forget(pid: window.macApp.pid, id: id) }
+        if let id = window.macApp.nativeWindowId(of: window.windowId) { WindowLeastSizes.shared.forgetWithApp(pid: window.macApp.pid, id: id) }
     }
     tiledWindowsByWorkspace[workspace.name] = nil
 }
@@ -182,6 +195,8 @@ private func gatherStrandedWindows() {
 /// hasn't really changed, so nothing moves.
 @MainActor
 func autolayoutWindowReplaced(_ old: OpaqueWindowId, by new: OpaqueWindowId) {
+    newWindowsTakenForTabs = newWindowsTakenForTabs.filter { CFAbsoluteTimeGetCurrent() - $0.value.at < 3 }
+    if openingWindows[new] == true { newWindowsTakenForTabs[old] = (new, CFAbsoluteTimeGetCurrent()) }
     openingWindows[new] = nil // a tab keeps its group's tile rather than going to another screen
     var wasStillCounted = false
     for (name, ids) in tiledWindowsByWorkspace where ids.contains(old) {
@@ -209,30 +224,48 @@ func autolayoutWindowOpened(_ window: Window, isNew: Bool) {
     openingWindows[window.windowId] = isNew
 }
 
-/// A window that has just opened goes to the visible screen with the fewest windows, unless the screen it opened on
-/// has no more than that. Only tiled windows: a dialog stays by the window it belongs to. A new window that opened on a
-/// screen where its app already has a window was opened from that window, and stays beside it (when that makes the
-/// screen too full, moveOverflowingNewWindows passes it on).
+/// A new window goes to the screen the Dock is on (whichever screen it opened on, even beside a window of its own app),
+/// if that screen has a free slot and room for it beside its windows. Otherwise, and for a window restored from the
+/// Dock, it goes to the visible screen with the fewest windows that has room for it, unless the screen it opened on
+/// has room for it too and no more windows than that. (Left on a screen it doesn't fit, it was only moved on a pass
+/// later, by moveNewWindowsThatDontFit, after lying over its neighbour.) Only tiled windows: a dialog stays by the window it belongs to. Room is judged from the sizes
+/// windows have shown they need (WindowLeastSizes): a Unity editor (875 wide at least) sent into a half of the laptop
+/// (736) lay over its neighbour, then squeezed it.
 @MainActor
 private func moveOpeningWindowsToEmptiestScreen() {
     defer { openingWindows = [:] }
     guard !openingWindows.isEmpty else { return }
     let screens = Workspace.all.filter { $0.isVisible && tiledWindowsByWorkspace[$0.name] != nil }
+    let dock = dockScreen(among: screens)
     for workspace in screens {
         let windows = workspace.rootTilingContainer.allInhabitedLeafWindowsRecursive
         for window in windows {
             guard let isNew = openingWindows[window.windowId] else { continue }
-            if isNew, let sibling = windows.first(where: { $0 != window && $0.app.pid == window.app.pid && openingWindows[$0.windowId] == nil }) {
-                logAnimated("window=\(window.windowId) opened on \(workspace.name) beside window=\(sibling.windowId) of its app; stays")
+            func others(_ screen: Workspace) -> [Window] {
+                screen.rootTilingContainer.allInhabitedLeafWindowsRecursive.filter { $0 != window }
+            }
+            func takes(_ screen: Workspace) -> Bool {
+                others(screen).count < maxWindowsPerScreen && hasRoom(on: screen, for: window)
+            }
+            let countHere = others(workspace).count
+            let fitsHere = takes(workspace)
+            let target: Workspace
+            if isNew, let dock, dock != workspace, takes(dock) {
+                target = dock
+            } else if isNew, dock == workspace, fitsHere {
+                continue
+            } else if let emptiest = screens.filter({ $0 != workspace && takes($0) }).min(by: { others($0).count < others($1).count }),
+                      !fitsHere || others(emptiest).count < countHere
+            {
+                target = emptiest
+            } else {
+                if isNew, let dock, dock != workspace {
+                    let slots = slotsWithNewcomer(dock.rootTilingContainer, window).map(\.windowId)
+                    logAnimated("window=\(window.windowId) opened on \(workspace.name) (\(countHere) others); no room on the Dock's screen \(dock.name) in \(slots); stays")
+                }
                 continue
             }
-            func count(_ screen: Workspace) -> Int {
-                screen.rootTilingContainer.allInhabitedLeafWindowsRecursive.count { $0 != window }
-            }
-            let countHere = count(workspace)
-            guard let target = screens.filter({ $0 != workspace }).min(by: { count($0) < count($1) }), count(target) < countHere
-            else { continue }
-            logAnimated("window=\(window.windowId) opened on \(workspace.name) (\(countHere) others); moving it to \(target.name) (\(count(target)))")
+            logAnimated("window=\(window.windowId) opened on \(workspace.name) (\(countHere) others); moving it to \(target.name) (\(others(target).count))\(target == dock ? ", the Dock's screen" : "")")
             let wasFocused = window == globalFocus.windowOrNil
             window.bind(to: target.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
             tiledWindowsByWorkspace[target.name]?.remove(window.windowId) // a newcomer there, so the shape takes it in
@@ -240,6 +273,18 @@ private func moveOpeningWindowsToEmptiestScreen() {
             if wasFocused { _ = window.focusWindow() }
         }
     }
+}
+
+/// The visible screen the Dock is on: the one whose usable room stops short of its bottom, left or right edge (the menu
+/// bar only takes the top; a hidden Dock still keeps a few points). With none (the Dock out of sight for a macOS full
+/// screen Space), the main screen, where the Dock is unless "Displays have separate Spaces" lets it move.
+@MainActor
+private func dockScreen(among screens: [Workspace]) -> Workspace? {
+    screens.first { screen in
+        let info = screen.workspaceMonitorInfo
+        return info.visibleRect.maxY < info.rect.maxY - 0.5 || info.visibleRect.minX > info.rect.minX + 0.5 ||
+            info.visibleRect.maxX < info.rect.maxX - 0.5
+    } ?? screens.first { $0.workspaceMonitorInfo.isMain }
 }
 
 /// A window that just arrived on a full screen moves to the visible screen with the fewest windows, or floats if every
@@ -297,7 +342,11 @@ private func moveNewWindowsThatDontFit() {
     let screens = Workspace.all.filter { $0.isVisible && tiledWindowsByWorkspace[$0.name] != nil }
     for workspace in screens {
         let windows = workspace.rootTilingContainer.allInhabitedLeafWindowsRecursive
-        guard windows.count > 1, !doWindowsFit(on: workspace) else { continue }
+        // Not a screen a window has just been sent to: it isn't in its shape yet (the window is in a column of its own
+        // at the end), and judged like that it didn't fit when it would once arranged, and another window was moved
+        // away. It's judged on the next pass.
+        let tiled = tiledWindowsByWorkspace[workspace.name] ?? []
+        guard windows.count > 1, windows.allSatisfy({ tiled.contains($0.windowId) }), !doWindowsFit(on: workspace) else { continue }
         // The newest; of ones that came together (Window Tiler starting), the last in slot order.
         guard let window = windows.reversed()
             .filter({ arrivals[$0.windowId].map { now - $0.at < newcomerTime } ?? false })
@@ -306,7 +355,7 @@ private func moveNewWindowsThatDontFit() {
         let target = screens
             .filter({ $0 != workspace })
             .map({ ($0, $0.rootTilingContainer.allInhabitedLeafWindowsRecursive) })
-            .filter({ $0.1.count < maxWindowsPerScreen && hasRoom(on: $0.0, for: $0.1 + [window]) })
+            .filter({ $0.1.count < maxWindowsPerScreen && hasRoom(on: $0.0, for: window) })
             .min(by: { $0.1.count < $1.1.count })?.0
         guard let target else { continue }
         logAnimated("window=\(window.windowId) doesn't fit on \(workspace.name) beside the others; moving it to \(target.name)")
@@ -343,18 +392,68 @@ private func doWindowsFit(on workspace: Workspace) -> Bool {
     return fits(workspace.rootTilingContainer, width: room.width, height: room.height)
 }
 
-/// Whether `windows` would all fit on `workspace` in the shape for that many: half the width each once there are two,
-/// and half the height once there are three (the big window on the left of three is taken as no bigger than the rest).
+/// Whether `newcomer` would fit on `workspace` beside the windows there, in the slot the next pass would give it
+/// (`slotsWithNewcomer`). The newcomer needs no more than its equal share, judged also by what its app's windows have
+/// needed: given less, it would lie over its neighbour until what it needs had been found out. The others need no more
+/// than they've shown they need, and at least what the layout leaves any window: a Fork that won't go narrower than 752
+/// (16 more than half the laptop) still leaves room for a window beside it.
 @MainActor
-private func hasRoom(on workspace: Workspace, for windows: [Window]) -> Bool {
+private func hasRoom(on workspace: Workspace, for newcomer: Window) -> Bool {
+    let slots = slotsWithNewcomer(workspace.rootTilingContainer, newcomer)
+    guard slots.count <= maxWindowsPerScreen else { return false }
     let gaps = ResolvedGaps(gaps: config.gaps, monitor: workspace.workspaceMonitorInfo)
     let room = workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
-    let width = (room.width - CGFloat(gaps.inner.horizontal)) / 2
-    let height = (room.height - CGFloat(gaps.inner.vertical)) / 2
-    return windows.allSatisfy { window in
-        (windows.count < 2 || window.leastSize(.h, rawGap: 0) <= width + 1) &&
-            (windows.count < 3 || window.leastSize(.v, rawGap: 0) <= height + 1)
+    let gapAcross = CGFloat(gaps.inner.horizontal), gapDown = CGFloat(gaps.inner.vertical)
+    // The columns `arrange` builds.
+    let columns: [[Window]] = switch slots.count {
+        case 1: [slots]
+        case 2: [[slots[0]], [slots[1]]]
+        case 3: [[slots[0]], [slots[1], slots[2]]]
+        default: [[slots[0], slots[1]], [slots[2], slots[3]]]
     }
+    let newcomerColumn = columns.first { $0.contains(newcomer) } ?? []
+    let shareAcross = (room.width - gapAcross * CGFloat(columns.count - 1)) / CGFloat(columns.count)
+    let shareDown = (room.height - gapDown * CGFloat(newcomerColumn.count - 1)) / CGFloat(newcomerColumn.count)
+    // What its app's windows have needed counts for it too: a Unity editor that has just opened hasn't shown its 875 yet.
+    let app = (newcomer as? MacWindow).map { WindowLeastSizes.shared.appLeastSize(pid: $0.macApp.pid) } ?? .zero
+    func own(_ window: Window, _ orientation: Orientation) -> CGFloat {
+        max(window.leastSize(orientation, rawGap: 0), window == newcomer ? (orientation == .h ? app.width : app.height) : 0)
+    }
+    guard own(newcomer, .h) <= shareAcross + 1, own(newcomer, .v) <= shareDown + 1 else { return false }
+    // A window already there that needs more than the whole screen one way is left as big as it is by the layout,
+    // taking nothing from the others (fittedSizes), so it doesn't keep every other window off the screen.
+    func least(_ window: Window, _ orientation: Orientation) -> CGFloat {
+        let own = own(window, orientation)
+        return window != newcomer && own > (orientation == .h ? room.width : room.height) ? leastSizeOfAnyWindow : max(own, leastSizeOfAnyWindow)
+    }
+    let width = columns.reduce(CGFloat(0)) { $0 + ($1.map { least($0, .h) }.max() ?? 0) } + gapAcross * CGFloat(columns.count - 1)
+    return width <= room.width + 1 && columns.allSatisfy { column in
+        column.reduce(CGFloat(0)) { $0 + least($1, .v) } + gapDown * CGFloat(column.count - 1) <= room.height + 1
+    }
+}
+
+/// The windows of `root` in slot order with `newcomer` where the next pass would put it (applyAutolayoutShapes): back
+/// in the slot it left, for one coming back to its screen; the fourth under whichever window has a column to itself; otherwise last.
+@MainActor
+private func slotsWithNewcomer(_ root: TilingContainer, _ newcomer: Window) -> [Window] {
+    let ignored: Set<OpaqueWindowId> = [newcomer.windowId]
+    var order = slotOrder(root, ignoring: ignored)
+    if let returning = returningSlots[newcomer.windowId], newcomer.nodeWorkspace === root.nodeWorkspace { // its home
+        order.insert(newcomer, at: min(returning.slot, order.count))
+    } else if order.count == 3 {
+        order.insert(newcomer, at: isFirstColumnStacked(root, ignoring: ignored) ? 3 : 1)
+    } else {
+        order.append(newcomer)
+    }
+    return order
+}
+
+/// Whether the first column of a screen of three is the one with two windows in it ([a/b | c] rather than [a | b/c]).
+@MainActor
+private func isFirstColumnStacked(_ root: TilingContainer, ignoring ignored: Set<OpaqueWindowId>) -> Bool {
+    func isKept(_ node: TreeNode) -> Bool { (node as? Window).map { !ignored.contains($0.windowId) } ?? true }
+    let firstColumn = root.inhabitedChildren.first(where: isKept) as? TilingContainer
+    return (firstColumn?.inhabitedChildren.filter(isKept).count ?? 0) == 2
 }
 
 /// The windows in slot order: [top left, bottom left, top right, bottom right] when the screen is in the corners shape,
