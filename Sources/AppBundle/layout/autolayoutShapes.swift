@@ -420,7 +420,12 @@ private func hasRoom(on workspace: Workspace, for newcomer: Window) -> Bool {
         max(window.leastSize(orientation, rawGap: 0), window == newcomer ? (orientation == .h ? app.width : app.height) : 0)
     }
     guard own(newcomer, .h) <= shareAcross + 1, own(newcomer, .v) <= shareDown + 1 else { return false }
-    func least(_ window: Window, _ orientation: Orientation) -> CGFloat { max(own(window, orientation), leastSizeOfAnyWindow) }
+    // A window already there that needs more than the whole screen one way is left as big as it is by the layout,
+    // taking nothing from the others (fittedSizes), so it doesn't keep every other window off the screen.
+    func least(_ window: Window, _ orientation: Orientation) -> CGFloat {
+        let own = own(window, orientation)
+        return window != newcomer && own > (orientation == .h ? room.width : room.height) ? leastSizeOfAnyWindow : max(own, leastSizeOfAnyWindow)
+    }
     let width = columns.reduce(CGFloat(0)) { $0 + ($1.map { least($0, .h) }.max() ?? 0) } + gapAcross * CGFloat(columns.count - 1)
     return width <= room.width + 1 && columns.allSatisfy { column in
         column.reduce(CGFloat(0)) { $0 + least($1, .v) } + gapDown * CGFloat(column.count - 1) <= room.height + 1
