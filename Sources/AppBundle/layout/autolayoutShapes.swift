@@ -370,17 +370,33 @@ private func doWindowsFit(on workspace: Workspace) -> Bool {
     return fits(workspace.rootTilingContainer, width: room.width, height: room.height)
 }
 
-/// Whether `windows` would all fit on `workspace` in the shape for that many: half the width each once there are two,
-/// and half the height once there are three (the big window on the left of three is taken as no bigger than the rest).
+/// Whether `windows` would all fit on `workspace` in the shape for that many, the last of them arriving there: in the
+/// slot a newcomer gets (2 -> right, 3 -> bottom right, 4 -> bottom left; the big window on the left of three is
+/// taken as no bigger than the rest). The newcomer needs no more than its equal share: given less, it would lie over
+/// its neighbour until what it needs had been found out. The others need no more than they've shown they need, and at
+/// least what the layout leaves any window: a Fork that won't go narrower than 752 (16 more than half the laptop)
+/// still leaves room for a window beside it.
 @MainActor
 private func hasRoom(on workspace: Workspace, for windows: [Window]) -> Bool {
+    guard let newcomer = windows.last, windows.count <= maxWindowsPerScreen else { return false }
     let gaps = ResolvedGaps(gaps: config.gaps, monitor: workspace.workspaceMonitorInfo)
     let room = workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
-    let width = (room.width - CGFloat(gaps.inner.horizontal)) / 2
-    let height = (room.height - CGFloat(gaps.inner.vertical)) / 2
-    return windows.allSatisfy { window in
-        (windows.count < 2 || window.leastSize(.h, rawGap: 0) <= width + 1) &&
-            (windows.count < 3 || window.leastSize(.v, rawGap: 0) <= height + 1)
+    let gapAcross = CGFloat(gaps.inner.horizontal), gapDown = CGFloat(gaps.inner.vertical)
+    let others = windows.dropLast()
+    let columns: [[Window]] = switch others.count {
+        case 0: [[newcomer]]
+        case 1: [[others[0]], [newcomer]]
+        case 2: [[others[0]], [others[1], newcomer]]
+        default: [[others[0], newcomer], [others[1], others[2]]]
+    }
+    let newcomerColumn = columns.first { $0.contains(newcomer) } ?? []
+    let shareAcross = (room.width - gapAcross * CGFloat(columns.count - 1)) / CGFloat(columns.count)
+    let shareDown = (room.height - gapDown * CGFloat(newcomerColumn.count - 1)) / CGFloat(newcomerColumn.count)
+    guard newcomer.leastSize(.h, rawGap: 0) <= shareAcross + 1, newcomer.leastSize(.v, rawGap: 0) <= shareDown + 1 else { return false }
+    func least(_ window: Window, _ orientation: Orientation) -> CGFloat { max(window.leastSize(orientation, rawGap: 0), leastSizeOfAnyWindow) }
+    let width = columns.reduce(CGFloat(0)) { $0 + ($1.map { least($0, .h) }.max() ?? 0) } + gapAcross * CGFloat(columns.count - 1)
+    return width <= room.width + 1 && columns.allSatisfy { column in
+        column.reduce(CGFloat(0)) { $0 + least($1, .v) } + gapDown * CGFloat(column.count - 1) <= room.height + 1
     }
 }
 

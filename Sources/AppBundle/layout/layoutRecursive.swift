@@ -270,7 +270,7 @@ let fittedShareKey = TreeNodeLocal<(orientation: Orientation, size: CGFloat, pas
 let tilesPassKey = TreeNodeLocal<Int>()
 
 /// Frame animation patch: what a window with no known limit is left with, at least, when a neighbour needs room.
-private let leastSizeOfAnyWindow: CGFloat = 160
+let leastSizeOfAnyWindow: CGFloat = 160
 
 /// Frame animation patch: gives the windows that keep their proportions the share that makes their tile that shape
 /// (`wanted`, nil for the others), so a video leaves no gap beside it. The other windows make up the difference in
