@@ -335,7 +335,7 @@ private func noteArrivals(_ ids: Set<OpaqueWindowId>) {
 
 /// Two windows that won't go narrower than 800 can't be side by side on a 1496 wide laptop screen, and were left
 /// overlapping by half their width. The newest of a screen's windows moves to a screen that has room for it, the way a
-/// fifth window does. Only a newcomer, and only once: it's not taken for a newcomer on the screen it went to, so it
+/// fifth window does; so does one that needs more than the share a new window would get there (hasRoom). Only a newcomer, and only once: it's not taken for a newcomer on the screen it went to, so it
 /// can't be passed back and forth, and windows that had been fitting on a screen aren't moved away from the user.
 @MainActor
 private func moveNewWindowsThatDontFit() {
@@ -347,12 +347,16 @@ private func moveNewWindowsThatDontFit() {
         // at the end), and judged like that it didn't fit when it would once arranged, and another window was moved
         // away. It's judged on the next pass.
         let tiled = tiledWindowsByWorkspace[workspace.name] ?? []
-        guard windows.count > 1, windows.allSatisfy({ tiled.contains($0.windowId) }), !doWindowsFit(on: workspace) else { continue }
+        guard windows.count > 1, windows.allSatisfy({ tiled.contains($0.windowId) }) else { continue }
         // The newest; of ones that came together (Window Tiler starting), the last in slot order.
         guard let window = windows.reversed()
             .filter({ arrivals[$0.windowId].map { now - $0.at < newcomerTime } ?? false })
             .max(by: { (arrivals[$0.windowId]?.order ?? 0) < (arrivals[$1.windowId]?.order ?? 0) })
         else { continue }
+        // It's also judged as it was when it came: a window that turns out to need more than its share (a first window
+        // of 1196 wide on the laptop, where all it was known to need was nothing) wouldn't have been sent here. The
+        // screen as a whole still "fit", by squeezing its neighbours to 276, so it stayed and they were crushed.
+        guard !doWindowsFit(on: workspace) || !hasRoom(on: workspace, for: window) else { continue }
         let target = screens
             .filter({ $0 != workspace })
             .map({ ($0, $0.rootTilingContainer.allInhabitedLeafWindowsRecursive) })
