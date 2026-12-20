@@ -259,6 +259,10 @@ private func moveOpeningWindowsToEmptiestScreen() {
             {
                 target = emptiest
             } else {
+                if isNew, let dock, dock != workspace {
+                    let slots = slotsWithNewcomer(dock.rootTilingContainer, window).map(\.windowId)
+                    logAnimated("window=\(window.windowId) opened on \(workspace.name) (\(countHere) others); no room on the Dock's screen \(dock.name) in \(slots); stays")
+                }
                 continue
             }
             logAnimated("window=\(window.windowId) opened on \(workspace.name) (\(countHere) others); moving it to \(target.name) (\(others(target).count))\(target == dock ? ", the Dock's screen" : "")")
