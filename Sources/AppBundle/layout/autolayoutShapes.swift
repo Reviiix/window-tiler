@@ -6,9 +6,10 @@ import Common
 // before each layout pass, so a change re-tiles (and slides) once:
 //   1 window: full screen   2: side by side   3: one big on the left, two stacked on the right
 //   4: one in each corner
-// A new window goes to the screen the Dock is on, unless that's full. Such a window, and one restored from the Dock,
-// goes to the visible screen with the fewest windows; when that's a tie with the screen it opened on, it stays there.
-// A window dropped on a screen by the mouse (a tab torn off) stays where it was dropped.
+// A new window goes to the screen the Dock is on, unless that's full or has no room for it beside its windows. Such a
+// window, and one restored from the Dock, goes to the visible screen with the fewest windows that has room for it;
+// when that's a tie with the screen it opened on, it stays there. A window dropped on a screen by the mouse (a tab torn
+// off) stays where it was dropped.
 // A fifth window arriving on a screen moves to the visible screen with the fewest windows, if one has fewer than 4;
 // when every screen is full it floats instead.
 // A window that has just arrived on a screen its windows can't all fit on (windows that won't go narrower than half a
@@ -209,9 +210,11 @@ func autolayoutWindowOpened(_ window: Window, isNew: Bool) {
 }
 
 /// A new window goes to the screen the Dock is on (whichever screen it opened on, even beside a window of its own app),
-/// if that screen has a free slot. Otherwise, and for a window restored from the Dock, it goes to the visible screen
-/// with the fewest windows, unless the screen it opened on has no more than that. Only tiled windows: a dialog stays by
-/// the window it belongs to.
+/// if that screen has a free slot and room for it beside its windows. Otherwise, and for a window restored from the
+/// Dock, it goes to the visible screen with the fewest windows that has room for it, unless the screen it opened on
+/// has no more than that. Only tiled windows: a dialog stays by the window it belongs to. Room is judged from the sizes
+/// windows have shown they need (WindowLeastSizes): a Unity editor (875 wide at least) sent into a half of the laptop
+/// (736) lay over its neighbour, then squeezed it.
 @MainActor
 private func moveOpeningWindowsToEmptiestScreen() {
     defer { openingWindows = [:] }
@@ -227,7 +230,7 @@ private func moveOpeningWindowsToEmptiestScreen() {
             }
             func takes(_ screen: Workspace) -> Bool {
                 let others = others(screen)
-                return others.count < maxWindowsPerScreen
+                return others.count < maxWindowsPerScreen && hasRoom(on: screen, for: others + [window])
             }
             let countHere = others(workspace).count
             let target: Workspace

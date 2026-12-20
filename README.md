@@ -7,8 +7,9 @@ jumping them there.
 
 - **Shapes, not trees to manage.** Each screen holds up to four tiled windows in a fixed shape: one fills the screen, two
   sit side by side, three are one big on the left with two stacked on the right, four take a corner each. A new window
-  opens on the screen with the Dock. When that screen is full it goes to the screen with the fewest windows, as a window
-  restored from the Dock does. When every screen is full it floats.
+  opens on the screen with the Dock. When that screen is full, or the window won't fit beside what's there, it goes to
+  the screen with the fewest windows that has room, as a window restored from the Dock does. When every screen is full
+  it floats.
 - **Animated.** Windows slide and resize smoothly between tiles, grow in when they open, and leave a shrinking shape
   behind when they close. Slow apps (browsers, Electron apps) are followed frame by frame, not snapped.
 - **Tabs understood.** A tab group (Finder, Terminal, Fork) keeps its tile when a tab is opened, switched or closed.
