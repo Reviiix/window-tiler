@@ -46,7 +46,7 @@ final class MacWindow: Window {
 
         try await debugWindowsIfRecording(window, .cancellable)
         if try await !restoreClosedWindowsCacheIfNeeded(newlyDetectedWindow: window) {
-            // Frame animation patch: it goes to the screen with the fewest windows (autolayoutShapes.swift).
+            // Frame animation patch: it goes to the Dock's screen, or the emptiest with room for it (autolayoutShapes.swift).
             if !isStartup && droppedOn == nil { autolayoutWindowOpened(window, isNew: true) }
             await runOnWindowDetected(ifConventional: window)
         }
