@@ -5,6 +5,9 @@ import Foundation
 nonisolated(unsafe) var _experimentalNativeTabs: Bool? = nil
 var experimentalNativeTabs: Bool { unsafe _experimentalNativeTabs == true }
 
+/// How long an app gets to answer an accessibility question (macOS's default is 6 s).
+let axMessagingTimeout: Float = 1
+
 @MainActor public func initAppBundle() {
     Task.startUnstructured {
         initTerminationHandler()
@@ -13,7 +16,7 @@ var experimentalNativeTabs: Bool { unsafe _experimentalNativeTabs == true }
         initServerArgs()
         await waitForAccessibilityPermission_nonCancellable()
         // The default is 6 seconds. Change it to 1 second
-        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1)
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), axMessagingTimeout)
         if isDebug {
             await toggleReleaseServerIfDebug(.off)
             interceptTermination(SIGINT)
@@ -24,6 +27,7 @@ var experimentalNativeTabs: Bool { unsafe _experimentalNativeTabs == true }
         _ = await reloadConfig_nonCancellable()
         unsafe _experimentalNativeTabs = config.experimentalNativeTabs
 
+        noteWindowsOpenAtLaunch() // frame animation patch: before anything below can start a refresh session
         startUnixSocketServer()
         GlobalObserver.initObserver()
         initRunningAppsObserver() // frame animation patch
@@ -72,6 +76,20 @@ private func smartLayoutAtStartup() {
 }
 
 var isStartup: Bool { refreshSessionEvent?.isStartup == true }
+
+/// Frame animation patch: the native ids of the windows that were open when Window Tiler started (see
+/// MacWindow.getOrRegister). The startup refresh isn't the only session that registers windows: a click, an app
+/// activating or an AX notification during it starts another, and whichever gets to a window first registers it.
+/// An id is dropped once its window is registered: if that window is later collected and comes back, it's placed like
+/// any other.
+@MainActor var nativeIdsOfWindowsOpenAtLaunch: Set<UInt32> = []
+
+@MainActor private func noteWindowsOpenAtLaunch() {
+    // Every window of every space, on screen or not: a minimised window or one on another space is still one that
+    // was there before Window Tiler.
+    let list = (CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]]) ?? []
+    nativeIdsOfWindowsOpenAtLaunch = list.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value }.toSet()
+}
 
 struct ServerArgs: Sendable {
     var configLocation: String? = nil

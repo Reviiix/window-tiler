@@ -27,11 +27,19 @@ final class MacWindow: Window {
     static func getOrRegister(windowId: OpaqueWindowId, macApp: MacApp) async throws -> MacWindow? {
         if let existing = allWindowsMap[windowId] { return existing }
         let rect = try await macApp.getAxRect(windowId, .cancellable)
-        let droppedOn = workspaceOfWindowDroppedByMouse // frame animation patch
+        // Frame animation patch: a window that was open before Window Tiler started stays on its screen, whichever
+        // session gets to it first. Only the startup refresh used to place it there; a click during startup started
+        // another refresh, which got to some windows first and put them on the focused screen as if they were new.
+        let nativeId = macApp.nativeWindowId(of: windowId)
+        let wasOpenAtLaunch = isStartup || nativeId.map(nativeIdsOfWindowsOpenAtLaunch.contains) == true
+        if wasOpenAtLaunch && !isStartup {
+            logAnimated("window=\(windowId) was open at launch; registered by \(refreshSessionEvent.map(String.init(describing:)) ?? "no session"), so it stays on its screen")
+        }
+        let droppedOn = wasOpenAtLaunch ? nil : workspaceOfWindowDroppedByMouse // frame animation patch
         let data = try await unbindAndGetBindingDataForNewWindow(
             windowId,
             macApp,
-            isStartup
+            wasOpenAtLaunch
                 ? (rect?.center.monitorApproximation ?? mainMonitorInfo).visibleWorkspace
                 : droppedOn ?? globalFocus.workspace,
             window: nil,
@@ -43,11 +51,12 @@ final class MacWindow: Window {
         if let existing = allWindowsMap[windowId] { return existing }
         let window = MacWindow(windowId, macApp, lastFloatingSize: rect?.size, parent: data.parent, adaptiveWeight: data.adaptiveWeight, index: data.index)
         allWindowsMap[windowId] = window
+        if let nativeId { nativeIdsOfWindowsOpenAtLaunch.remove(nativeId) } // frame animation patch
 
         try await debugWindowsIfRecording(window, .cancellable)
         if try await !restoreClosedWindowsCacheIfNeeded(newlyDetectedWindow: window) {
-            // Frame animation patch: it goes to the screen with the fewest windows (autolayoutShapes.swift).
-            if !isStartup && droppedOn == nil { autolayoutWindowOpened(window, isNew: true) }
+            // Frame animation patch: it goes to the Dock's screen, or the emptiest with room for it (autolayoutShapes.swift).
+            if !wasOpenAtLaunch && droppedOn == nil { autolayoutWindowOpened(window, isNew: true) }
             await runOnWindowDetected(ifConventional: window)
         }
         return window
