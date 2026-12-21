@@ -20,7 +20,7 @@ quit if the tool launched it.
 | --- | --- |
 | `testapp <cmdfile> <logfile>` | A scriptable app. Lines appended to the command file open, close, minimise, full-screen and tab its windows. Options on `open` make awkward windows: a minimum or maximum size, a size that snaps to a grid (like Terminal), slow redraws, frames applied late, native tabs. |
 | `wins` | Every window: id, pid, on screen or not, x y w h, owner. Also the screens. |
-| `trackall <ms> <interval ms>` | Samples every window's frame for a while. One line per change: time, id, owner, x y w h. |
+| `trackall <ms> <interval ms>` | Samples every window's frame for a while. One line per change: time, id, owner, x y w h. With `TRACKALL_START` set, the first line gives its start in the debug log's clock. |
 | `drag x1 y1 x2 y2 [ms] [hold ms]` | A mouse drag. |
 | `click x y [count] [cmd]` / `click key <keycode>` | A click (a double-click with count 2, a command-click with cmd) or a key press. |
 | `dockicon <app name>` | Where that app's Dock icon is (one line per icon for an app open twice). |
@@ -47,8 +47,11 @@ quit if the tool launched it.
 | `tabmin.sh [monitor] [tabs]` | Minimises and restores a tab group beside a plain window: the group should come back to its slot on the same screen, its background tabs never get tiles, and nothing else move. |
 | `sameframe.sh [monitor]` | A second window opened exactly on top of the first, as a JetBrains IDE opens a second project: each should get a tile of its own, with no hand-overs between them. |
 | `closequit.sh [monitor]` | The red button: closing one of two windows leaves the app open, the last one (or one that only hides, as Slack's does) quits it, and one beside a minimised window doesn't. |
-| `dockscreen.sh [from]` | Opens test windows with focus on another screen: each should open on the Dock's screen, a second one of the same app too, and one too wide for a share of it on a screen with room. |
-| `toowide.sh [monitor]` | A window that won't go narrower than 60% of that screen, opened beside what's on it: it should move to a screen with room for it and overlap nothing. |
+| `hubclose.sh [monitor] [plain\|behind\|back\|hub]` | A test app whose red button hides the whole app, as Unity Hub's does: it should stay hidden (and be asked to quit). `back` shows it again 50 ms later, `hub` runs it as a Unity Hub (needs a Unity editor open), which should be hidden again. |
+| `dockscreen.sh [from]` | Opens test windows with focus on another screen: each should open on the Dock's screen, a second one of the same app too, one minimised on another screen when it's restored, and ones too wide for a share of it. |
+| `minbadge.sh` | A test app's window shown, minimised and restored: its Dock icon should have a screen number badge, then none, then one again. |
+| `newwindow.sh [n]` | Opens test windows one at a time and prints where each was drawn as it opened: it should be in sight where its app put it for a frame or two at most, then grow into its tile. |
+| `dropwide.sh` | A window too wide for its share, moved off the Dock's screen, then dragged back onto it and dropped: it should stay where it was dropped. |
 | `report.sh [--titles] [lines]` | Everything a bug report needs (versions, screens, windows, config, the end of the debug log) as Markdown, for the bug report form: `report.sh \| pbcopy`. |
 | `dragacross.sh [monitor] [ms] [extra]` | Drags a window slowly across its screen and prints any point where it falls behind the pointer (`follow` samples both). |
 

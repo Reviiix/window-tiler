@@ -202,7 +202,7 @@ extension TilingContainer {
         }
         // Not a least size that's more than the whole row or column: no share makes it fit, and giving it all but
         // leastSizeOfAnyWindow only crushed its neighbour (Terminal 156 high under a game window taller than the
-        // laptop). It stays as big as it is, and moveNewWindowsThatDontFit finds it a screen it fits on.
+        // laptop). It stays as big as it is, lying over its neighbours.
         let length = sizes.reduce(0, +)
         let least: [CGFloat] = children.enumerated().map { i, child in
             let own = child.leastSize(orientation, rawGap: rawGap)

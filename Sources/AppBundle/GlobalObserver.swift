@@ -20,6 +20,10 @@ enum GlobalObserver {
     }
 
     private static func onHideApp(_ notification: Notification) {
+        // Frame animation patch: noted as it comes (on the main queue), not when a refresh gets to it.
+        if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
+            MainActor.assumeIsolated { noteAppHid(app) }
+        }
         let notifName = notification.name.rawValue
         Task.startUnstructured { @MainActor in
             guard let token: RunSessionGuard = .isServerEnabled else { return }

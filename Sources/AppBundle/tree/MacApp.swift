@@ -219,7 +219,10 @@ final class MacApp: AbstractApp {
         let duration = frameAnimationDuration
         guard let nativeWindowId = nativeWindowId(of: windowId) else { return }
         // Frame animation patch: a slide that resizes the window is shown by a picture of it (resizeStandIn.swift).
-        if duration > 0, let topLeft, let size {
+        // Not a new window that's still out of sight and isn't growing in: it's brought back first (below), and slides
+        // from there, not from where it was hidden.
+        let isHiddenNewWindow = growFrom == nil && NewWindowParking.shared.isParked(nativeWindowId)
+        if duration > 0, let topLeft, let size, !isHiddenNewWindow {
             let target = Rect(topLeftX: topLeft.x, topLeftY: topLeft.y, width: size.width, height: size.height)
             if slideWithResizeStandIn(self, windowId, nativeId: nativeWindowId, to: target, duration: duration,
                                       isPlainSlide: growFrom == nil && !slidesDuringDrag)
@@ -231,6 +234,15 @@ final class MacApp: AbstractApp {
         }
         finishResizeStandIn(windowId)
         setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp, frameAnimator, pid] window, job in
+            // Frame animation patch: a new window out of sight (newWindowParking.swift) is Window Tiler's to place from
+            // its first frame on. Unless it grows into its tile from a strip, it's put back where its app put it first.
+            if let appPut = NewWindowParking.shared.take(nativeWindowId),
+               growFrom == nil || duration <= 0 || topLeft == nil || size == nil || isLeftMouseButtonPressed
+            {
+                try? disableAnimations(app: axApp.threadGuarded, job) {
+                    window.set(Ax.topLeftCornerAttr, Point(x: appPut.x, y: appPut.y))
+                }
+            }
             if duration > 0, let topLeft, let size {
                 frameAnimator.threadGuarded.animate(
                     window,
@@ -1094,26 +1106,12 @@ var frameAnimationDuration: CFTimeInterval {
 /// than its tile however often it's corrected (FrameAnimator.checkLater). The layout gives such a window the room it
 /// needs and its neighbours the rest (TilingContainer.fittedSizes), instead of leaving it lying over them or poking
 /// off the screen: a Unity editor won't go narrower than 875 points, and half the laptop's screen is 736.
-/// Read on the main thread, written on the apps' accessibility threads.
-/// What a window learns is also counted for its app. Once two of an app's windows have learned the same width (or
-/// height), a window of that app that opens or comes back is only sent to a screen where its share is that big
-/// (`appLeastSize`, autolayoutShapes.swift): a new Unity editor went into a 736 half of the laptop, lay over its
-/// neighbour until its 875 was found out again, and then squeezed it. Only for choosing a screen: in the layout each
-/// window keeps what it has shown itself, as one app's windows don't all need the same (Fork's 752 is only with its
-/// sidebar open). Kept across restarts. `flatten-workspace-tree` forgets it for the apps on that screen.
+/// Read on the main thread, written on the apps' accessibility threads. `flatten-workspace-tree` forgets it for the
+/// windows on that screen.
 final class WindowLeastSizes: @unchecked Sendable {
     static let shared = WindowLeastSizes()
     private let lock = NSLock()
     private var sizes: [UInt64: CGSize] = [:]
-    /// By bundle id: the widths ("w875") and heights ("h600") its windows have learned lately, the latest last, each
-    /// with the window that learned it ("w875 82219:2297"). A window counts once for a size, however often it learns it
-    /// (again after each restart); sizes no window has learned for a while drop out.
-    private var appLearned: [String: [String]] = (UserDefaults.standard.dictionary(forKey: appLearnedKey) ?? [:])
-        .compactMapValues { $0 as? [String] }
-    private static let appLearnedKey = "AppLeastSizes"
-    private static let learnedKept = 12
-    /// How many windows have to agree before their app's other windows are taken to need that much too.
-    private static let windowsToAgree = 2
     /// Width over height, for the windows that keep theirs whatever size they're given (a QuickTime video).
     private var proportions: [UInt64: CGFloat] = [:]
 
@@ -1129,47 +1127,13 @@ final class WindowLeastSizes: @unchecked Sendable {
     /// A zero width or height: no limit known that way.
     func get(pid: pid_t, id: UInt32) -> CGSize { lock.withLock { sizes[Self.key(pid, id)] ?? .zero } }
 
-    /// The largest width and height that enough of the app's windows have learned (zero for none).
-    func appLeastSize(pid: pid_t) -> CGSize {
-        let bundleId = bundleId(pid)
-        return lock.withLock {
-            guard let bundleId, let learned = appLearned[bundleId] else { return .zero }
-            var windowsBySize: [String: Set<Substring>] = [:]
-            for entry in learned {
-                let parts = entry.split(separator: " ")
-                if parts.count == 2 { windowsBySize[String(parts[0]), default: []].insert(parts[1]) }
-            }
-            func largest(_ prefix: Character) -> CGFloat {
-                let agreed = windowsBySize.filter { $0.key.first == prefix && $0.value.count >= Self.windowsToAgree }
-                return CGFloat(agreed.keys.compactMap { Int($0.dropFirst()) }.max() ?? 0)
-            }
-            return CGSize(width: largest("w"), height: largest("h"))
-        }
-    }
-
     /// True if that's news.
     func note(pid: pid_t, id: UInt32, width: CGFloat, height: CGFloat) -> Bool {
-        let bundleId = bundleId(pid)
-        return lock.withLock {
+        lock.withLock {
             let old = sizes[Self.key(pid, id)] ?? .zero
             let new = CGSize(width: width > 0 ? width : old.width, height: height > 0 ? height : old.height)
             sizes[Self.key(pid, id)] = new
             logAnimated("least-size note window=\(id) pid=\(pid) \(old) -> \(new)")
-            if let bundleId {
-                var learned = appLearned[bundleId] ?? []
-                for (changed, size) in [(abs(new.width - old.width) > 1, "w\(Int(new.width.rounded()))"),
-                                        (abs(new.height - old.height) > 1, "h\(Int(new.height.rounded()))")] where changed
-                {
-                    let entry = "\(size) \(pid):\(id)"
-                    learned.removeAll { $0 == entry }
-                    learned.append(entry)
-                }
-                learned = Array(learned.suffix(Self.learnedKept))
-                if learned != appLearned[bundleId] ?? [] {
-                    appLearned[bundleId] = learned
-                    UserDefaults.standard.set(appLearned, forKey: Self.appLearnedKey)
-                }
-            }
             return abs(new.width - old.width) > 1 || abs(new.height - old.height) > 1
         }
     }
@@ -1180,22 +1144,6 @@ final class WindowLeastSizes: @unchecked Sendable {
             proportions[Self.key(pid, id)] = nil
         }
     }
-
-    /// What the app's windows have learned is forgotten too.
-    func forgetWithApp(pid: pid_t, id: UInt32) {
-        let bundleId = bundleId(pid)
-        lock.withLock {
-            sizes[Self.key(pid, id)] = nil
-            proportions[Self.key(pid, id)] = nil
-            guard let bundleId, appLearned.removeValue(forKey: bundleId) != nil else { return }
-            UserDefaults.standard.set(appLearned, forKey: Self.appLearnedKey)
-            logAnimated("least-size forget app=\(bundleId)")
-        }
-    }
-
-    /// Asked afresh each time (it's seldom), so a process id used again by another app isn't taken for the old one. Not
-    /// under the lock.
-    private func bundleId(_ pid: pid_t) -> String? { NSRunningApplication(processIdentifier: pid)?.bundleIdentifier }
 
     /// `new` takes over what's known of `old`, unless it has a limit of its own or is smaller than that right now.
     func inherit(pid: pid_t, from old: UInt32, to new: UInt32, ifAtLeast shown: CGSize) {
