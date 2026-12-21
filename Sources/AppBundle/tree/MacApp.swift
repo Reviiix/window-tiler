@@ -1138,6 +1138,16 @@ final class WindowLeastSizes: @unchecked Sendable {
         }
     }
 
+    /// The window has been seen smaller than this after all, that way.
+    func drop(pid: pid_t, id: UInt32, width: Bool, height: Bool) {
+        lock.withLock {
+            guard let old = sizes[Self.key(pid, id)] else { return }
+            let new = CGSize(width: width ? 0 : old.width, height: height ? 0 : old.height)
+            sizes[Self.key(pid, id)] = new == .zero ? nil : new
+            logAnimated("least-size drop window=\(id) pid=\(pid) \(old) -> \(new)")
+        }
+    }
+
     func forget(pid: pid_t, id: UInt32) {
         lock.withLock {
             sizes[Self.key(pid, id)] = nil
@@ -1240,6 +1250,9 @@ final class FrameAnimator {
     private var windowsShrinkingFirstDidNothingFor: Set<UInt32> = []
     /// The late looks at a window that are still to come (checkLater): for which tile, which run of them it is, how
     /// often that run and the ones it took over from have corrected the window, and the size it had at the last look.
+    /// See recheckLeastSize: the latest run of rechecks for each window, and when its last few limits were dropped.
+    private var leastSizeRechecks: [UInt32: Int] = [:]
+    private var leastSizeDrops: [UInt32: [CFAbsoluteTime]] = [:]
     private var checkChains: [UInt32: (target: Rect, run: Int, corrections: Int, lastSize: CGSize?)] = [:]
     private var checkRuns = 0
     private var timer: CFRunLoopTimer? = nil
@@ -1414,6 +1427,8 @@ final class FrameAnimator {
         forget(id)
         parked.remove(id)
         windowsShrinkingFirstDidNothingFor.remove(id)
+        leastSizeRechecks[id] = nil
+        leastSizeDrops[id] = nil
         stopTimerIfIdle()
     }
 
@@ -1833,11 +1848,13 @@ final class FrameAnimator {
                             // of the two overlapping. A window snapping to a text grid does shrink, so isn't caught.
                             let width = isTooWide ? actual.width : 0, height = isTooTall ? actual.height : 0
                             if WindowLeastSizes.shared.note(pid: self.pid, id: id, width: width, height: height) {
+                                self.recheckLeastSize(window, id: id)
                                 Task { @MainActor in scheduleCancellableCompleteRefreshSession(.ax("windowLeastSize")) }
                             }
                         }
                     }
                 }
+                if delays.count == 1 { self.recheckLeastSize(window, id: id, delays: [1]) }
                 // Fine for now, but some apps misplace the frame late: the later checks still run (a read is cheap).
                 goesOn = true
                 return
@@ -1852,6 +1869,7 @@ final class FrameAnimator {
             if chain.corrections >= 2, isSettled {
                 let width = actual.width > target.width + 24 ? actual.width : 0, height = actual.height > target.height + 24 ? actual.height : 0
                 if width > 0 || height > 0, WindowLeastSizes.shared.note(pid: self.pid, id: id, width: width, height: height) {
+                    self.recheckLeastSize(window, id: id)
                     Task { @MainActor in scheduleCancellableCompleteRefreshSession(.ax("windowLeastSize")) }
                     return
                 }
@@ -1935,6 +1953,54 @@ final class FrameAnimator {
             }
             jump(window, target, id: id)
         }
+    }
+
+    /// A window can be stuck at a size for a second or two, just after crossing screens or while its app is busy, and
+    /// be taken for one that can't go smaller (Claude, noted as needing 523 of the laptop's 856 points of height,
+    /// having been 424 high earlier). It then kept more than its share for good: with a tile that size, it was never
+    /// asked for less again. So a window at its least size is asked for a smaller one a while after that was noted, and
+    /// whenever it settles in a new tile. One that really can't shrink ignores it, and nothing moves. One that does
+    /// shrink has its limit dropped, and the layout gives it its share.
+    private func recheckLeastSize(_ window: AXUIElement, id: UInt32, delays: [CFTimeInterval] = [3, 20]) {
+        guard let delay = delays.first, WindowLeastSizes.shared.get(pid: pid, id: id) != .zero else { return }
+        let run = (leastSizeRechecks[id] ?? 0) + 1
+        leastSizeRechecks[id] = run
+        after(delay) { [weak self] in
+            guard let self, self.leastSizeRechecks[id] == run else { return }
+            let least = WindowLeastSizes.shared.get(pid: self.pid, id: id)
+            guard least != .zero, self.animations[id] == nil, self.lastTargets[id] != nil, !isLeftMouseButtonPressed,
+                  let before = getAxRect(window: window), !self.isOutOfTiles(window)
+            else { return self.recheckLeastSize(window, id: id, delays: Array(delays.dropFirst())) }
+            // Only the way it's held at its limit: with room to spare, the limit makes no difference.
+            let isHeldWide = least.width > 0 && before.width <= least.width + 1
+            let isHeldTall = least.height > 0 && before.height <= least.height + 1
+            guard isHeldWide || isHeldTall else { return }
+            AnimatingWindowRegistry.shared.markFinished(pid: self.pid, id: id)
+            window.set(Ax.sizeAttr, CGSize(width: isHeldWide ? max(100, before.width - 60) : before.width,
+                                           height: isHeldTall ? max(100, before.height - 60) : before.height))
+            // Read a moment later: some apps (Electron ones) answer with the old size first.
+            self.after(0.2) { [weak self] in
+                guard let self, self.leastSizeRechecks[id] == run else { return }
+                guard let after = getAxRect(window: window) else { return self.recheckLeastSize(window, id: id, delays: Array(delays.dropFirst())) }
+                let isWidthWrong = isHeldWide && after.width < least.width - 1, isHeightWrong = isHeldTall && after.height < least.height - 1
+                guard isWidthWrong || isHeightWrong else { return self.recheckLeastSize(window, id: id, delays: Array(delays.dropFirst())) }
+                // One that shrinks when asked for less, but not to its share, would be noted and dropped for ever.
+                let now = CFAbsoluteTimeGetCurrent()
+                let drops = (self.leastSizeDrops[id] ?? []).filter { now - $0 < 300 }
+                if drops.count < 3 {
+                    self.leastSizeDrops[id] = drops + [now]
+                    WindowLeastSizes.shared.drop(pid: self.pid, id: id, width: isWidthWrong, height: isHeightWrong)
+                }
+                if !isLeftMouseButtonPressed, self.animations[id] == nil, let tile = self.lastTargets[id] { self.jump(window, tile, id: id) }
+                Task { @MainActor in scheduleCancellableCompleteRefreshSession(.ax("windowLeastSize")) }
+            }
+        }
+    }
+
+    /// Runs `body` on this app's thread, `delay` seconds from now.
+    private func after(_ delay: CFTimeInterval, _ body: @escaping () -> Void) {
+        let timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + delay, 0, 0, 0) { _ in body() }
+        CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .commonModes)
     }
 
     /// `id`: the moves and resizes this causes are Window Tiler's own doing, and mustn't be read as the user dragging the
