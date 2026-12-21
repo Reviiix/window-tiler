@@ -48,9 +48,9 @@ quit if the tool launched it.
 | `sameframe.sh [monitor]` | A second window opened exactly on top of the first, as a JetBrains IDE opens a second project: each should get a tile of its own, with no hand-overs between them. |
 | `closequit.sh [monitor]` | The red button: closing one of two windows leaves the app open, the last one (or one that only hides, as Slack's does) quits it, and one beside a minimised window doesn't. |
 | `hubclose.sh [monitor] [plain\|behind\|back\|hub]` | A test app whose red button hides the whole app, as Unity Hub's does: it should stay hidden (and be asked to quit). `back` shows it again 50 ms later, `hub` runs it as a Unity Hub (needs a Unity editor open), which should be hidden again. |
-| `dockscreen.sh [from]` | Opens test windows with focus on another screen: each should open on the Dock's screen, a second one of the same app too, one minimised on another screen when it's restored, and one too wide for a share of it on a screen with room. |
+| `dockscreen.sh [from]` | Opens test windows with focus on another screen: each should open on the Dock's screen, a second one of the same app too, one minimised on another screen when it's restored, and ones too wide for a share of it. |
 | `newwindow.sh [n]` | Opens test windows one at a time and prints where each was drawn as it opened: it should be in sight where its app put it for a frame or two at most, then grow into its tile. |
-| `toowide.sh [monitor]` | A window that won't go narrower than 60% of that screen, opened beside what's on it: it should move to a screen with room for it and overlap nothing. |
+| `dropwide.sh` | A window too wide for its share, moved off the Dock's screen, then dragged back onto it and dropped: it should stay where it was dropped. |
 | `report.sh [--titles] [lines]` | Everything a bug report needs (versions, screens, windows, config, the end of the debug log) as Markdown, for the bug report form: `report.sh \| pbcopy`. |
 | `dragacross.sh [monitor] [ms] [extra]` | Drags a window slowly across its screen and prints any point where it falls behind the pointer (`follow` samples both). |
 
