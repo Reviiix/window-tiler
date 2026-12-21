@@ -12,6 +12,7 @@
 //   tab <cgId>                           open a new window as a tab of that one -> logs "open <newId>"
 //   bubble <cgId> [count=5] [ms=500]     a link-preview bubble like a browser's (a 242x22 borderless window that says it's
 //                                        a help tag) shown at the bottom left of that window count times, ms each
+//   limit <cgId> [minw= minh=]           the smallest size it can go to from now on (100 if left out)
 //   hide | unhide | quit
 //   busy [ms=1000]                       holds the main thread that long, as a busy Unity editor does: accessibility
 //                                        gets no answer from it meanwhile
@@ -122,6 +123,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
                     let w = make(["tabs": 1]); host.addTabbedWindow(w, ordered: .above); w.makeKeyAndOrderFront(nil); log("open \(w.windowNumber)")
                 case "close":
                     if let w = find(p) { let id = w.windowNumber; w.close(); windows.removeAll { $0 === w }; log("closed \(id)") }
+                case "limit": find(p)?.contentMinSize = NSSize(width: o["minw"] ?? 100, height: o["minh"] ?? 100); log("did limit")
                 case "min": find(p)?.miniaturize(nil); log("did min")
                 case "unmin": find(p)?.deminiaturize(nil); log("did unmin")
                 case "fs": find(p)?.toggleFullScreen(nil); log("did fs")
