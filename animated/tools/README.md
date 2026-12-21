@@ -48,6 +48,7 @@ quit if the tool launched it.
 | `sameframe.sh [monitor]` | A second window opened exactly on top of the first, as a JetBrains IDE opens a second project: each should get a tile of its own, with no hand-overs between them. |
 | `closequit.sh [monitor]` | The red button: closing one of two windows leaves the app open, the last one (or one that only hides, as Slack's does) quits it, and one beside a minimised window doesn't. |
 | `hubclose.sh [monitor] [plain\|behind\|back\|hub]` | A test app whose red button hides the whole app, as Unity Hub's does: it should stay hidden (and be asked to quit). `back` shows it again 50 ms later, `hub` runs it as a Unity Hub (needs a Unity editor open), which should be hidden again. |
+| `hubaftereditor.sh [shown]` | A stand-in Unity Hub, hidden, and a stand-in editor that quits by itself (not its red button): the Hub should be quit after it. With `shown`, the Hub has a window showing and should be left running. |
 | `dockscreen.sh [from]` | Opens test windows with focus on another screen: each should open on the Dock's screen, a second one of the same app too, one minimised on another screen when it's restored, and ones too wide for a share of it. |
 | `minbadge.sh` | A test app's window shown, minimised and restored: its Dock icon should have a screen number badge, then none, then one again. |
 | `unminhome.sh [rounds]` | A window on another screen minimised and restored, with a second window opening as it comes back, several times: it should come back on the Dock's screen every time. |
