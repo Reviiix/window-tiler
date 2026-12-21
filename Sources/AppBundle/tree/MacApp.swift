@@ -219,7 +219,10 @@ final class MacApp: AbstractApp {
         let duration = frameAnimationDuration
         guard let nativeWindowId = nativeWindowId(of: windowId) else { return }
         // Frame animation patch: a slide that resizes the window is shown by a picture of it (resizeStandIn.swift).
-        if duration > 0, let topLeft, let size {
+        // Not a new window that's still out of sight and isn't growing in: it's brought back first (below), and slides
+        // from there, not from where it was hidden.
+        let isHiddenNewWindow = growFrom == nil && NewWindowParking.shared.isParked(nativeWindowId)
+        if duration > 0, let topLeft, let size, !isHiddenNewWindow {
             let target = Rect(topLeftX: topLeft.x, topLeftY: topLeft.y, width: size.width, height: size.height)
             if slideWithResizeStandIn(self, windowId, nativeId: nativeWindowId, to: target, duration: duration,
                                       isPlainSlide: growFrom == nil && !slidesDuringDrag)
@@ -231,6 +234,15 @@ final class MacApp: AbstractApp {
         }
         finishResizeStandIn(windowId)
         setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp, frameAnimator, pid] window, job in
+            // Frame animation patch: a new window out of sight (newWindowParking.swift) is Window Tiler's to place from
+            // its first frame on. Unless it grows into its tile from a strip, it's put back where its app put it first.
+            if let appPut = NewWindowParking.shared.take(nativeWindowId),
+               growFrom == nil || duration <= 0 || topLeft == nil || size == nil || isLeftMouseButtonPressed
+            {
+                try? disableAnimations(app: axApp.threadGuarded, job) {
+                    window.set(Ax.topLeftCornerAttr, Point(x: appPut.x, y: appPut.y))
+                }
+            }
             if duration > 0, let topLeft, let size {
                 frameAnimator.threadGuarded.animate(
                     window,
