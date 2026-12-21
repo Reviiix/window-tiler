@@ -81,14 +81,20 @@ var isStartup: Bool { refreshSessionEvent?.isStartup == true }
 /// MacWindow.getOrRegister). The startup refresh isn't the only session that registers windows: a click, an app
 /// activating or an AX notification during it starts another, and whichever gets to a window first registers it.
 /// An id is dropped once its window is registered: if that window is later collected and comes back, it's placed like
-/// any other.
+/// any other. A minute after launch they're all dropped.
 @MainActor var nativeIdsOfWindowsOpenAtLaunch: Set<UInt32> = []
 
 @MainActor private func noteWindowsOpenAtLaunch() {
-    // Every window of every space, on screen or not: a minimised window or one on another space is still one that
-    // was there before Window Tiler.
-    let list = (CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]]) ?? []
+    // Only the windows showing. A minimised one (or one on another Space, or of a hidden app) that its app didn't list
+    // at startup is registered when it comes back, which can be hours later: it was left wherever macOS put it, the
+    // screen it was minimised on, when a window coming back from the Dock goes to the Dock's screen.
+    let list = (CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]) ?? []
     nativeIdsOfWindowsOpenAtLaunch = list.compactMap { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value }.toSet()
+    // And only while starting up: one that turns up later is placed like any other.
+    Task.startUnstructured { @MainActor in
+        try await Task.sleep(for: .seconds(60))
+        nativeIdsOfWindowsOpenAtLaunch = []
+    }
 }
 
 struct ServerArgs: Sendable {
