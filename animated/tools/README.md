@@ -20,7 +20,7 @@ quit if the tool launched it.
 | --- | --- |
 | `testapp <cmdfile> <logfile>` | A scriptable app. Lines appended to the command file open, close, minimise, full-screen and tab its windows. Options on `open` make awkward windows: a minimum or maximum size, a size that snaps to a grid (like Terminal), slow redraws, frames applied late, native tabs. |
 | `wins` | Every window: id, pid, on screen or not, x y w h, owner. Also the screens. |
-| `trackall <ms> <interval ms>` | Samples every window's frame for a while. One line per change: time, id, owner, x y w h. |
+| `trackall <ms> <interval ms>` | Samples every window's frame for a while. One line per change: time, id, owner, x y w h. With `TRACKALL_START` set, the first line gives its start in the debug log's clock. |
 | `drag x1 y1 x2 y2 [ms] [hold ms]` | A mouse drag. |
 | `click x y [count] [cmd]` / `click key <keycode>` | A click (a double-click with count 2, a command-click with cmd) or a key press. |
 | `dockicon <app name>` | Where that app's Dock icon is (one line per icon for an app open twice). |
