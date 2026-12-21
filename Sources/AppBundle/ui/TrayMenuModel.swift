@@ -27,9 +27,9 @@ enum AxPermissionStatus: Equatable {
     let sortedMonitors = globalSortedMonitorInfos
     let focus = globalFocus
     // Frame animation patch: workspaces aren't used in this setup (each screen keeps the one it has), so the menu bar
-    // shows the screens themselves, numbered left to right. A screen's number never changes and there is never an
-    // item that isn't a screen, whatever its workspace happens to be called.
-    let screens: [(number: String, workspace: Workspace)] = sortedMonitors.enumerated().map { (String($0.offset + 1), $0.element.visibleWorkspace) }
+    // shows the screens themselves, left to right: "M" for the one with the Dock, the others numbered (screenLabels).
+    // There is never an item that isn't a screen, whatever its workspace happens to be called.
+    let screens: [(number: String, workspace: Workspace)] = zip(screenLabels(sortedMonitors), sortedMonitors).map { ($0, $1.visibleWorkspace) }
     // Frame animation patch: each is set only if it's different. SwiftUI takes an equal value for a change too, and drew the
     // menu bar item and built its menu again after every refresh.
     let trayText = (activeMode?.takeIf { $0 != mainModeId }?.first.map { "(\($0.uppercased())) " } ?? "") +

@@ -2,8 +2,9 @@ import AppKit
 import Common
 
 // ---------- Frame animation patch: screen numbers on the Dock icons ----------
-// A small badge over each Dock icon says which screens that app's windows are on, numbered as the menu bar numbers
-// them (by position, left to right): "2", or "1·3" for an app with windows on two. Only windows showing count: a
+// A small badge over each Dock icon says which screens that app's windows are on, named as the menu bar names them
+// (screenLabels: "M" for the Dock's screen, the others numbered left to right): "2", or "1·M" for an app with windows
+// on two. Only windows showing count: a
 // minimised window comes back on the Dock's screen whichever it left, so it has no screen to show, and an app with
 // only minimised windows, none open, or hidden, gets no badge until one shows again. macOS doesn't let one app badge
 // another's Dock icon, so the badges are little windows of Window Tiler's own, laid over the Dock where its
@@ -25,6 +26,7 @@ private struct BadgeKey: Hashable { let appUrl: URL; let copy: Int }
 private struct BadgeInputs: Equatable {
     let icons: [DockIcon]
     let screens: [pid_t: Set<Int>]
+    let screenLabels: [String]
     let letterSettings: [String: String]
     let mainScreenHeight: CGFloat?
     let knownPids: Set<pid_t>
@@ -121,7 +123,7 @@ private func updateDockBadges(_ icons: [DockIcon]?) {
         removeAllBadges()
         return
     }
-    // The screens each running copy of an app has a window showing on.
+    // The screens each running copy of an app has a window showing on, by position left to right (from 1).
     var numbers: [ObjectIdentifier: Int?] = [:]
     func screenNumber(_ workspace: Workspace) -> Int? {
         if let known = numbers[ObjectIdentifier(workspace)] { return known }
@@ -142,8 +144,9 @@ private func updateDockBadges(_ icons: [DockIcon]?) {
         screens[window.macApp.pid, default: []].insert(number)
     }
     let letterSettings = dockLetterSettings()
+    let labels = screenLabels(globalSortedMonitorInfos)
     let inputs = BadgeInputs(
-        icons: icons, screens: screens, letterSettings: letterSettings,
+        icons: icons, screens: screens, screenLabels: labels, letterSettings: letterSettings,
         mainScreenHeight: NSScreen.screens.first?.frame.height, knownPids: Set(MacApp.allAppsMap.keys),
     )
     if inputs == shownBadgeInputs, badgeWindows.values.allSatisfy(\.isPlaced), letterBadgeWindows.values.allSatisfy(\.isPlaced) { return }
@@ -171,7 +174,7 @@ private func updateDockBadges(_ icons: [DockIcon]?) {
             guard !showing.isEmpty else { continue }
             let key = BadgeKey(appUrl: url, copy: index)
             shown.insert(key)
-            showBadge(showing.sorted().map(String.init), for: icon, key)
+            showBadge(showing.sorted().map { labels.indices.contains($0 - 1) ? labels[$0 - 1] : String($0) }, for: icon, key)
         }
     }
     for (key, badge) in badgeWindows where !shown.contains(key) {
