@@ -261,16 +261,11 @@ private func moveOpeningWindowsToEmptiestScreen() {
     }
 }
 
-/// The visible screen the Dock is on: the one whose usable room stops short of its bottom, left or right edge (the menu
-/// bar only takes the top; a hidden Dock still keeps a few points). With none (the Dock out of sight for a macOS full
-/// screen Space), the main screen, where the Dock is unless "Displays have separate Spaces" lets it move.
+/// The visible screen the Dock is on (MonitorInfo.hasDock). With none (the Dock out of sight for a macOS full screen
+/// Space), the main screen, where the Dock is unless "Displays have separate Spaces" lets it move.
 @MainActor
 private func dockScreen(among screens: [Workspace]) -> Workspace? {
-    screens.first { screen in
-        let info = screen.workspaceMonitorInfo
-        return info.visibleRect.maxY < info.rect.maxY - 0.5 || info.visibleRect.minX > info.rect.minX + 0.5 ||
-            info.visibleRect.maxX < info.rect.maxX - 0.5
-    } ?? screens.first { $0.workspaceMonitorInfo.isMain }
+    screens.first { $0.workspaceMonitorInfo.hasDock } ?? screens.first { $0.workspaceMonitorInfo.isMain }
 }
 
 /// A window that just arrived on a full screen moves to the visible screen with the fewest windows, or floats if every
