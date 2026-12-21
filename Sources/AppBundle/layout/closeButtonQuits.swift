@@ -150,7 +150,7 @@ private func quitAppOnceItsWindowHasGone(_ pressed: PressedCloseButton, cause: S
             if nsApp.bundleIdentifier == "com.unity3d.unityhub",
                !NSRunningApplication.runningApplications(withBundleIdentifier: unityEditorBundleId).isEmpty
             {
-                logAnimated("\(cause): Unity Hub hid itself, but an editor is open, so it's left running")
+                logAnimated("\(cause): Unity Hub hid itself, but an editor is open, so it's left running until the last editor quits")
                 keepHidden(nsApp, after: pressed)
                 return
             }
@@ -162,7 +162,7 @@ private func quitAppOnceItsWindowHasGone(_ pressed: PressedCloseButton, cause: S
         if closed?.lifeStatus == .alive {
             if start.duration(to: .now) < .milliseconds(1500) { continue }
             logAnimated("\(cause): window=\(pressed.windowId) of \(nsApp.localizedName ?? "?") still there after 1.5 s")
-            if nsApp.bundleIdentifier == unityEditorBundleId { quitHiddenUnityHubOnceEditorsAreGone() }
+            if nsApp.bundleIdentifier == unityEditorBundleId { quitHiddenUnityHubOnceEditorsAreGone(cause: cause) }
             return
         }
         let others = windows.filter { $0 !== closed && !($0.parent is MacosPopupWindowsContainer) }
@@ -226,11 +226,20 @@ private func runningWebApps(of browser: NSRunningApplication, pid: pid_t) -> [St
     }.map { $0.localizedName ?? $0.bundleIdentifier ?? "?" }
 }
 
+/// From GlobalObserver, as an app quits. However the last Unity editor goes (its red button, ⌘Q, a crash), a Unity Hub
+/// with no window showing is quit after it: it hid itself when it opened the editor, or its red button was pressed
+/// while an editor was open, and otherwise stayed running in the background (in the Dock, with its licensing client).
+@MainActor
+func quitUnityHubIfLastEditorQuit(bundleId: String?) {
+    guard TrayMenuModel.shared.isEnabled, bundleId == unityEditorBundleId else { return }
+    quitHiddenUnityHubOnceEditorsAreGone(cause: "a Unity editor quit")
+}
+
 /// A Unity editor's red button on its main window quits the editor by itself (after asking about unsaved scenes), but
 /// Unity Hub, which hid itself when it opened the editor, stays running in the Dock. Once the last editor has gone,
 /// a Hub with no window showing is quit too.
 @MainActor
-private func quitHiddenUnityHubOnceEditorsAreGone() {
+private func quitHiddenUnityHubOnceEditorsAreGone(cause: String) {
     Task.startUnstructured { @MainActor in
         for _ in 0 ..< 120 { // up to a minute, for a save dialog
             if NSRunningApplication.runningApplications(withBundleIdentifier: unityEditorBundleId).isEmpty { break }
@@ -246,7 +255,7 @@ private func quitHiddenUnityHubOnceEditorsAreGone() {
                 ((info[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }?.height ?? 0) > 100
         }
         if isHubShowing { return }
-        logAnimated("red button: the last Unity editor has gone and Unity Hub shows no window; quitting it")
+        logAnimated("\(cause): the last Unity editor has gone and Unity Hub shows no window; quitting it")
         hub.terminate()
     }
 }
