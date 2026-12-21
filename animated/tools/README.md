@@ -49,6 +49,7 @@ quit if the tool launched it.
 | `closequit.sh [monitor]` | The red button: closing one of two windows leaves the app open, the last one (or one that only hides, as Slack's does) quits it, and one beside a minimised window doesn't. |
 | `hubclose.sh [monitor] [plain\|behind\|back\|hub]` | A test app whose red button hides the whole app, as Unity Hub's does: it should stay hidden (and be asked to quit). `back` shows it again 50 ms later, `hub` runs it as a Unity Hub (needs a Unity editor open), which should be hidden again. |
 | `dockscreen.sh [from]` | Opens test windows with focus on another screen: each should open on the Dock's screen, a second one of the same app too, one minimised on another screen when it's restored, and ones too wide for a share of it. |
+| `minbadge.sh` | A test app's window shown, minimised and restored: its Dock icon should have a screen number badge, then none, then one again. |
 | `newwindow.sh [n]` | Opens test windows one at a time and prints where each was drawn as it opened: it should be in sight where its app put it for a frame or two at most, then grow into its tile. |
 | `dropwide.sh` | A window too wide for its share, moved off the Dock's screen, then dragged back onto it and dropped: it should stay where it was dropped. |
 | `report.sh [--titles] [lines]` | Everything a bug report needs (versions, screens, windows, config, the end of the debug log) as Markdown, for the bug report form: `report.sh \| pbcopy`. |

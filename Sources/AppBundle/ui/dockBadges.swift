@@ -3,10 +3,11 @@ import Common
 
 // ---------- Frame animation patch: screen numbers on the Dock icons ----------
 // A small badge over each Dock icon says which screens that app's windows are on, numbered as the menu bar numbers
-// them (by position, left to right): "2", or "1·3" for an app with windows on two. A minimised window counts too,
-// faded, for the screen it will come back to: an app with only minimised windows gets a faded badge, and in "1·3" a
-// screen it only has a minimised window for is the faded number. An app with no window open, or hidden, gets none. macOS doesn't let one app badge another's Dock icon, so the badges
-// are little windows of Window Tiler's own, laid over the Dock where its accessibility tree says each icon is.
+// them (by position, left to right): "2", or "1·3" for an app with windows on two. Only windows showing count: a
+// minimised window comes back on the Dock's screen whichever it left, so it has no screen to show, and an app with
+// only minimised windows, none open, or hidden, gets no badge until one shows again. macOS doesn't let one app badge
+// another's Dock icon, so the badges are little windows of Window Tiler's own, laid over the Dock where its
+// accessibility tree says each icon is.
 // Two copies of one app (two Unity editors) each have an icon, and each gets its own copy's screens. The Dock doesn't
 // say which copy an icon is, but it gives a later copy its icon after the earlier one's, so the app's icons are
 // matched to its copies in the order they started.
@@ -24,7 +25,6 @@ private struct BadgeKey: Hashable { let appUrl: URL; let copy: Int }
 private struct BadgeInputs: Equatable {
     let icons: [DockIcon]
     let screens: [pid_t: Set<Int>]
-    let minimizedScreens: [pid_t: Set<Int>]
     let letterSettings: [String: String]
     let mainScreenHeight: CGFloat?
     let knownPids: Set<pid_t>
@@ -121,7 +121,7 @@ private func updateDockBadges(_ icons: [DockIcon]?) {
         removeAllBadges()
         return
     }
-    // The screens each running copy of an app has a window showing on, and those it has a minimised window for.
+    // The screens each running copy of an app has a window showing on.
     var numbers: [ObjectIdentifier: Int?] = [:]
     func screenNumber(_ workspace: Workspace) -> Int? {
         if let known = numbers[ObjectIdentifier(workspace)] { return known }
@@ -130,14 +130,6 @@ private func updateDockBadges(_ icons: [DockIcon]?) {
         return number
     }
     var screens: [pid_t: Set<Int>] = [:]
-    var minimizedScreens: [pid_t: Set<Int>] = [:]
-    for window in macosMinimizedWindowsContainer.children.compactMap({ $0 as? MacWindow }) where window.lifeStatus == .alive {
-        // Where it will come back to: its slot's screen if it was tiled, else where it was last laid out.
-        guard let home = autolayoutHome(of: window) ?? window.lastAppliedLayoutPhysicalRect?.center.monitorApproximation.visibleWorkspace,
-              let number = screenNumber(home)
-        else { continue }
-        minimizedScreens[window.macApp.pid, default: []].insert(number)
-    }
     for window in MacWindow.allWindows where window.lifeStatus == .alive {
         switch window.windowParentCases {
             case .tilingContainer, .floatingWindowsContainer: break
@@ -151,7 +143,7 @@ private func updateDockBadges(_ icons: [DockIcon]?) {
     }
     let letterSettings = dockLetterSettings()
     let inputs = BadgeInputs(
-        icons: icons, screens: screens, minimizedScreens: minimizedScreens, letterSettings: letterSettings,
+        icons: icons, screens: screens, letterSettings: letterSettings,
         mainScreenHeight: NSScreen.screens.first?.frame.height, knownPids: Set(MacApp.allAppsMap.keys),
     )
     if inputs == shownBadgeInputs, badgeWindows.values.allSatisfy(\.isPlaced), letterBadgeWindows.values.allSatisfy(\.isPlaced) { return }
@@ -176,12 +168,10 @@ private func updateDockBadges(_ icons: [DockIcon]?) {
                 showLetterBadge(letter, for: icon, key)
             }
             let showing = pids.reduce(into: Set<Int>()) { $0.formUnion(screens[$1] ?? []) }
-            let minimized = pids.reduce(into: Set<Int>()) { $0.formUnion(minimizedScreens[$1] ?? []) }.subtracting(showing)
-            guard !showing.isEmpty || !minimized.isEmpty else { continue }
+            guard !showing.isEmpty else { continue }
             let key = BadgeKey(appUrl: url, copy: index)
             shown.insert(key)
-            let numbers = showing.union(minimized).sorted().map { BadgeNumber(text: String($0), isFaded: minimized.contains($0)) }
-            showBadge(numbers, for: icon, key)
+            showBadge(showing.sorted().map(String.init), for: icon, key)
         }
     }
     for (key, badge) in badgeWindows where !shown.contains(key) {
@@ -229,11 +219,8 @@ private func removeAllBadges() {
 private let badgeHeight: CGFloat = 17
 @MainActor private let badgeFont = NSFont.systemFont(ofSize: 11, weight: .bold)
 
-/// A screen number on a badge, faded when the app only has a minimised window for that screen.
-private struct BadgeNumber: Equatable { let text: String; let isFaded: Bool }
-
 @MainActor
-private func showBadge(_ numbers: [BadgeNumber], for icon: DockIcon, _ key: BadgeKey) {
+private func showBadge(_ numbers: [String], for icon: DockIcon, _ key: BadgeKey) {
     guard let mainScreenHeight = NSScreen.screens.first?.frame.height else { return }
     let text = badgeText(numbers)
     let textWidth = text.size().width
@@ -247,9 +234,6 @@ private func showBadge(_ numbers: [BadgeNumber], for icon: DockIcon, _ key: Badg
         view.numbers = numbers
         view.needsDisplay = true
     }
-    // All of it faded, the pill too, when every number is: the app has nothing showing.
-    let alpha: CGFloat = numbers.allSatisfy(\.isFaded) ? 0.45 : 1
-    if badge.alphaValue != alpha { badge.alphaValue = alpha }
     badge.place(at: frame)
     if !badge.isVisible { badge.orderFrontRegardless() }
 }
@@ -287,20 +271,13 @@ private final class BadgeWindow: NSWindow {
     }
 }
 
-/// The numbers joined by dots, a faded number (with the dot before it) in a fainter white. Not faded when they all are:
-/// the whole badge is, then.
-@MainActor private func badgeText(_ numbers: [BadgeNumber]) -> NSAttributedString {
-    let isAllFaded = numbers.allSatisfy(\.isFaded)
-    let text = NSMutableAttributedString()
-    for (index, number) in numbers.enumerated() {
-        let color = NSColor(calibratedWhite: 1, alpha: number.isFaded && !isAllFaded ? 0.4 : 1)
-        text.append(NSAttributedString(string: (index > 0 ? "·" : "") + number.text, attributes: [.font: badgeFont, .foregroundColor: color]))
-    }
-    return text
+/// The numbers joined by dots.
+@MainActor private func badgeText(_ numbers: [String]) -> NSAttributedString {
+    NSAttributedString(string: numbers.joined(separator: "·"), attributes: [.font: badgeFont, .foregroundColor: NSColor.white])
 }
 
 @MainActor private final class BadgeView: NSView {
-    var numbers: [BadgeNumber] = []
+    var numbers: [String] = []
     override func draw(_ dirtyRect: NSRect) {
         let path = NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2)
         NSColor(calibratedWhite: 0.12, alpha: 0.92).setFill()
