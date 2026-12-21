@@ -20,7 +20,7 @@ quit if the tool launched it.
 | --- | --- |
 | `testapp <cmdfile> <logfile>` | A scriptable app. Lines appended to the command file open, close, minimise, full-screen and tab its windows. Options on `open` make awkward windows: a minimum or maximum size, a size that snaps to a grid (like Terminal), slow redraws, frames applied late, native tabs. |
 | `wins` | Every window: id, pid, on screen or not, x y w h, owner. Also the screens. |
-| `trackall <ms> <interval ms>` | Samples every window's frame for a while. One line per change: time, id, owner, x y w h. |
+| `trackall <ms> <interval ms>` | Samples every window's frame for a while. One line per change: time, id, owner, x y w h. With `TRACKALL_START` set, the first line gives its start in the debug log's clock. |
 | `drag x1 y1 x2 y2 [ms] [hold ms]` | A mouse drag. |
 | `click x y [count] [cmd]` / `click key <keycode>` | A click (a double-click with count 2, a command-click with cmd) or a key press. |
 | `dockicon <app name>` | Where that app's Dock icon is (one line per icon for an app open twice). |
@@ -49,6 +49,7 @@ quit if the tool launched it.
 | `closequit.sh [monitor]` | The red button: closing one of two windows leaves the app open, the last one (or one that only hides, as Slack's does) quits it, and one beside a minimised window doesn't. |
 | `hubclose.sh [monitor] [plain\|behind\|back\|hub]` | A test app whose red button hides the whole app, as Unity Hub's does: it should stay hidden (and be asked to quit). `back` shows it again 50 ms later, `hub` runs it as a Unity Hub (needs a Unity editor open), which should be hidden again. |
 | `dockscreen.sh [from]` | Opens test windows with focus on another screen: each should open on the Dock's screen, a second one of the same app too, one minimised on another screen when it's restored, and one too wide for a share of it on a screen with room. |
+| `newwindow.sh [n]` | Opens test windows one at a time and prints where each was drawn as it opened: it should be in sight where its app put it for a frame or two at most, then grow into its tile. |
 | `toowide.sh [monitor]` | A window that won't go narrower than 60% of that screen, opened beside what's on it: it should move to a screen with room for it and overlap nothing. |
 | `report.sh [--titles] [lines]` | Everything a bug report needs (versions, screens, windows, config, the end of the debug log) as Markdown, for the bug report form: `report.sh \| pbcopy`. |
 | `dragacross.sh [monitor] [ms] [extra]` | Drags a window slowly across its screen and prints any point where it falls behind the pointer (`follow` samples both). |

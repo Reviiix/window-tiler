@@ -31,6 +31,7 @@ func runHeavyCompleteRefreshSession(
 ) async {
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
+    NewWindowParking.shared.update() // frame animation patch
     if !TrayMenuModel.shared.isEnabled { return }
     let sessionStart = CFAbsoluteTimeGetCurrent() // frame animation patch
     let res = await Result {
@@ -158,9 +159,12 @@ private func refresh() async throws -> Set<MacApp> {
     return timedOutApps
 }
 
-func refreshObs(_: AXObserver, _: AXUIElement, notif: CFString, _: UnsafeMutableRawPointer?) {
+func refreshObs(_: AXObserver, _ element: AXUIElement, notif: CFString, _: UnsafeMutableRawPointer?) {
     let notif = notif as String
     let pid = axTaskLocalAppThreadToken?.pid
+    // Frame animation patch: out of sight until it has a tile (newWindowParking.swift). Here, on the app's own thread,
+    // before anything else is asked of it.
+    if notif == kAXWindowCreatedNotification as String, let pid { NewWindowParking.shared.parkIfNew(element, pid: pid) }
     Task.startUnstructured { @MainActor in
         if !TrayMenuModel.shared.isEnabled { return }
         // Frame animation patch: a closed window re-tiles straight away instead of after a complete refresh.
