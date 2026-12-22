@@ -50,6 +50,13 @@ final class MacWindow: Window {
         // atomic synchronous section
         if let existing = allWindowsMap[windowId] { return existing }
         let window = MacWindow(windowId, macApp, lastFloatingSize: rect?.size, parent: data.parent, adaptiveWeight: data.adaptiveWeight, index: data.index)
+        // Frame animation patch: what this app's main window needs is known from last time (WindowLeastSizes). Not a
+        // floating window or a popup (a splash screen), nor is one of those the main window.
+        if let nativeId, let appId = macApp.rawAppBundleId, window.parent is TilingContainer,
+           !allWindows.contains(where: { $0.macApp === macApp && !$0.isFloating && !($0.parent is MacosPopupWindowsContainer) })
+        {
+            WindowLeastSizes.shared.noteMainWindow(pid: macApp.pid, id: nativeId, appId: appId)
+        }
         allWindowsMap[windowId] = window
         if let nativeId { nativeIdsOfWindowsOpenAtLaunch.remove(nativeId) } // frame animation patch
 

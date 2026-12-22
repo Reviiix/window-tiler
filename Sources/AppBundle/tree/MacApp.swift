@@ -1126,6 +1126,37 @@ final class WindowLeastSizes: @unchecked Sendable {
         logAnimated("locked proportions window=\(id) pid=\(pid): \(value.map { "\($0)" } ?? "none")")
     }
 
+    /// What each app's main window has shown it needs, by bundle id, kept across restarts: opened again, it's given that
+    /// from the start. Finding it out took a second or two every time, in which it lay over its neighbours. One that
+    /// turns out not to be so is dropped when it's checked (recheckLeastSize), for the app too.
+    private static let appSizesKey = "MainWindowLeastSizes"
+    private var appSizes: [String: CGSize] = ((UserDefaults.standard.dictionary(forKey: appSizesKey) as? [String: [Double]]) ?? [:])
+        .compactMapValues { $0.count == 2 ? CGSize(width: $0[0], height: $0[1]) : nil }
+    /// The bundle ids of the windows that are their app's main one.
+    private var mainWindows: [UInt64: String] = [:]
+
+    /// From MacWindow.getOrRegister: the first of an app's windows to be tiled is taken for its main one. Later ones (a
+    /// call, a second document) can be smaller, and find out for themselves.
+    func noteMainWindow(pid: pid_t, id: UInt32, appId: String) {
+        lock.withLock {
+            let key = Self.key(pid, id)
+            mainWindows[key] = appId
+            if let own = sizes[key] {
+                rememberForApp(key, own)
+            } else if let known = appSizes[appId] {
+                sizes[key] = known
+                logAnimated("least-size known for window=\(id) of \(appId): \(known)")
+            }
+        }
+    }
+
+    /// (With the lock held.)
+    private func rememberForApp(_ key: UInt64, _ size: CGSize?) {
+        guard let appId = mainWindows[key], appSizes[appId] != size else { return }
+        appSizes[appId] = size
+        UserDefaults.standard.set(appSizes.mapValues { [Double($0.width), Double($0.height)] }, forKey: Self.appSizesKey)
+    }
+
     /// A zero width or height: no limit known that way.
     func get(pid: pid_t, id: UInt32) -> CGSize { lock.withLock { sizes[Self.key(pid, id)] ?? .zero } }
 
@@ -1135,6 +1166,7 @@ final class WindowLeastSizes: @unchecked Sendable {
             let old = sizes[Self.key(pid, id)] ?? .zero
             let new = CGSize(width: width > 0 ? width : old.width, height: height > 0 ? height : old.height)
             sizes[Self.key(pid, id)] = new
+            rememberForApp(Self.key(pid, id), new)
             logAnimated("least-size note window=\(id) pid=\(pid) \(old) -> \(new)")
             return abs(new.width - old.width) > 1 || abs(new.height - old.height) > 1
         }
@@ -1146,12 +1178,16 @@ final class WindowLeastSizes: @unchecked Sendable {
             guard let old = sizes[Self.key(pid, id)] else { return }
             let new = CGSize(width: width ? 0 : old.width, height: height ? 0 : old.height)
             sizes[Self.key(pid, id)] = new == .zero ? nil : new
+            rememberForApp(Self.key(pid, id), new == .zero ? nil : new)
             logAnimated("least-size drop window=\(id) pid=\(pid) \(old) -> \(new)")
         }
     }
 
-    func forget(pid: pid_t, id: UInt32) {
+    /// `andForApp`: for its app too, not only because the window has closed.
+    func forget(pid: pid_t, id: UInt32, andForApp: Bool = false) {
         lock.withLock {
+            if andForApp { rememberForApp(Self.key(pid, id), nil) }
+            mainWindows[Self.key(pid, id)] = nil
             sizes[Self.key(pid, id)] = nil
             proportions[Self.key(pid, id)] = nil
         }
@@ -1164,6 +1200,7 @@ final class WindowLeastSizes: @unchecked Sendable {
                   shown.width >= size.width - 1, shown.height >= size.height - 1
             else { return }
             sizes[Self.key(pid, new)] = size
+            mainWindows[Self.key(pid, new)] = mainWindows[Self.key(pid, old)]
             logAnimated("least-size inherit window=\(new) from=\(old) \(size)")
         }
     }
