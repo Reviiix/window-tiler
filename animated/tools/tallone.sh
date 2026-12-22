@@ -2,8 +2,8 @@
 # tallone.sh: a window that won't go smaller than 800 by 600, as WhatsApp's, among ones that won't go lower than 400, as
 # Claude's: on the laptop it can't be stacked with one. With two of them it should get a column to itself. Its app is
 # opened twice: the second time its limit is known from the first, so nothing should lie over anything even at first.
-# With three, whichever arrives last should fill the screen with a red outline and the others be minimised. Other
-# windows are minimised meanwhile, then restored.
+# It gives way to a third low one (see giveway.sh). Restored where there are three, it should fill the screen with a red
+# outline and the others be minimised. Other windows are minimised meanwhile, then restored.
 cd ${0:A:h}; A=/tmp/tapp-$$; mkdir -p $A
 bundle() { # name, id
     mkdir -p $A/$1.app/Contents/MacOS; cp bin/testapp $A/$1.app/Contents/MacOS/$1
@@ -34,6 +34,6 @@ do_ 1 $tall; sleep 5; show "5 s after the tall one opened: a column to itself"
 do_ 1 quit; sleep 1.5; rm $A/c1 $A/l1; start 1; sleep 1.5
 do_ 1 $tall; sleep 0.8; show "0.8 s after its app was opened again: a column to itself already"
 sleep 3; show "3 s later: the same"
-do_ 4 $low; sleep 1.3; show "a third low one ($(id 4)): it fills the screen, red outline"
-sleep 2; do_ 1 "unmin $(id 1)"; sleep 1.5; show "the tall one restored: side by side"
-do_ 2 "unmin $(id 2)"; sleep 1.5; show "a low one restored: the tall one still has a column to itself"
+do_ 4 $low; sleep 2; show "a third low one ($(id 4)): the tall one gives way, no outline left"
+sleep 1; do_ 1 "unmin $(id 1)"; sleep 1.3; show "the tall one restored: it fills the screen, red outline"; sleep 2
+do_ 2 "unmin $(id 2)"; sleep 2; show "a low one restored: it has the screen, no outline"
