@@ -345,7 +345,7 @@ func autolayoutWindowReturned(_ window: Window, to workspace: Workspace) {
 func autolayoutForgetShape(of workspace: Workspace) {
     // And what this screen's windows were taken to need: found out again if it's still so.
     for case let window as MacWindow in workspace.rootTilingContainer.allLeafWindowsRecursive {
-        if let id = window.macApp.nativeWindowId(of: window.windowId) { WindowLeastSizes.shared.forget(pid: window.macApp.pid, id: id) }
+        if let id = window.macApp.nativeWindowId(of: window.windowId) { WindowLeastSizes.shared.forget(pid: window.macApp.pid, id: id, andForApp: true) }
     }
     tiledWindowsByWorkspace[workspace.name] = nil
 }
