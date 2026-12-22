@@ -92,10 +92,12 @@ final class NewWindowParking: Sendable {
                 try? await Task.sleep(for: .seconds(Self.lookAgainAfter))
                 guard isParked(id) else { return }
                 // A window that has a tile is only waiting for its frame: a refresh held up by a busy app (a Unity
-                // editor) didn't get to it for a second, and putting it back first made it jump twice. Not for ever.
+                // editor) didn't get to it for a second, and putting it back first made it jump twice. So is one still
+                // down as minimised: Unity makes its window known again as it's restored, and with three editors
+                // restored at once they were put back over each other before they got their tiles. Not for ever.
                 let waited = CFAbsoluteTimeGetCurrent() - parkedAt
                 let window = MacWindow.allWindows.first { $0.macApp.pid == pid && $0.macApp.nativeWindowId(of: $0.windowId) == id }
-                let isWaitingForFrame = window.map { $0.parent is TilingContainer } ?? (waited < Self.longestUnknown)
+                let isWaitingForFrame = window.map { $0.parent is TilingContainer || $0.parent === macosMinimizedWindowsContainer } ?? (waited < Self.longestUnknown)
                 if !isWaitingForFrame || waited > Self.longestWait { break }
             }
             DispatchQueue.global(qos: .userInitiated).async { [self] in

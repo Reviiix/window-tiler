@@ -26,6 +26,15 @@ struct WideWindowsTest {
         #expect(columnsThatFit([[0, 1], [2, 3]], widths: [0, 875, 875, 875], room: room, keeping: nil) == nil)
     }
 
+    @Test func testOnlyTwoWideWindowsCanShareAScreen() {
+        #expect(canShareScreen(widths: [875, 875], room: room))
+        #expect(canShareScreen(widths: [875, 0, 875], room: room))
+        #expect(canShareScreen(widths: [875, 0, 875, 0], room: room))
+        #expect(!canShareScreen(widths: [875, 875, 875], room: room))
+        #expect(!canShareScreen(widths: [875, 0, 875, 875], room: room))
+        #expect(canShareScreen(widths: [875, 875, 875], room: 1920))
+    }
+
     @Test func testAWindowBiggerThanItsTileStaysOnScreen() {
         let screen = Rect(topLeftX: 8, topLeftY: 36, width: 1480, height: 856)
         let right = Rect(topLeftX: 752, topLeftY: 468, width: 736, height: 424).grown(to: CGSize(width: 875, height: 0), on: screen)

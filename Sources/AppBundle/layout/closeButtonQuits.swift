@@ -26,6 +26,8 @@ struct PressedCloseButton: Sendable {
 /// Mouse presses counted, so a window or app coming back can be told to be the user's doing or not.
 private let pressCount = OSAllocatedUnfairLock(initialState: 0)
 
+func mousePressCount() -> Int { pressCount.withLock { $0 } }
+
 /// When each app last hid itself (NSWorkspace's notice, by pid). The main thread can be held up for a second by a busy
 /// app, and an app can hide and be shown again in that time: by the time it's looked at, it has never been hidden.
 @MainActor private var hiddenAt: [pid_t: ContinuousClock.Instant] = [:]
@@ -204,7 +206,7 @@ private func quitAppOnceItsWindowHasGone(_ pressed: PressedCloseButton, cause: S
     nsApp.terminate()
 }
 
-private let unityEditorBundleId = "com.unity3d.UnityEditor5.x"
+let unityEditorBundleId = "com.unity3d.UnityEditor5.x"
 
 /// Unity Hub, hidden by its own red button, could be shown again straight away: a press on the red button of a Hub
 /// that isn't in front brings it forward too, and with a Unity editor busy, that can finish after the Hub has hidden,

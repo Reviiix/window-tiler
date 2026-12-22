@@ -19,7 +19,7 @@ quit if the tool launched it.
 | Tool | Use |
 | --- | --- |
 | `testapp <cmdfile> <logfile>` | A scriptable app. Lines appended to the command file open, close, minimise, full-screen and tab its windows. Options on `open` make awkward windows: a minimum or maximum size, a size that snaps to a grid (like Terminal), slow redraws, frames applied late, native tabs. |
-| `wins` | Every window: id, pid, on screen or not, x y w h, owner. Also the screens. |
+| `wins [floating]` | Every window (or every one at the floating level): id, pid, on screen or not, x y w h, owner. Also the screens. |
 | `trackall <ms> <interval ms>` | Samples every window's frame for a while. One line per change: time, id, owner, x y w h. With `TRACKALL_START` set, the first line gives its start in the debug log's clock. |
 | `drag x1 y1 x2 y2 [ms] [hold ms]` | A mouse drag. |
 | `click x y [count] [cmd]` / `click key <keycode> [cmd]` | A click (a double-click with count 2, a command-click with cmd) or a key press (with ⌘). |
@@ -36,7 +36,9 @@ quit if the tool launched it.
 | `least.sh [monitor] [minw] [minh]` | A window that can't shrink to its tile: it should get the room it needs and its neighbour the rest. |
 | `leastdrag.sh [monitor]` | Beside such a window: the divider should follow a drag and stay where it's left, and dragging the neighbour across it should swap them once. |
 | `leaststale.sh [minw] [minh] [real]` | A window that needed more than its share, and then doesn't: the two should go back to the same size. With `real` it still does, and should keep its room without being seen to change size. |
-| `widepair.sh` | Windows too wide to be side by side on the laptop: two should be stacked, or share a column beside a plain one; three can't fit, but none should be off the screen; one minimised and restored should have its room at once. Minimises the windows that are open, and puts them back. |
+| `widepair.sh` | Windows too wide to be side by side on the laptop: two should be stacked, or share a column beside a plain one; one minimised and restored should have its room at once. Minimises the windows that are open, and puts them back. |
+| `thirdwide.sh [shots folder]` | A third such window, new, restored, or arriving where there are four: it should fill the screen, the others be minimised, and a red outline show for about two seconds. Not while the Mac is locked. Minimises the windows that are open, and puts them back, except a Unity editor's (Unity doesn't list a minimised window): click its Dock icon. |
+| `oneeditor.sh` | Stand-in Unity editors on the laptop: only one should show at a time, the one just opened or restored filling the screen with a red outline, without lying over the other first. One beside a plain window should share. Minimises the windows that are open, and puts them back, except a real editor's. |
 | `tabs.sh [monitor] [other\|same] [n] [extra]` | New tabs in a tab group that shares a column (with `extra` more windows on the screen): the group should keep its slot and the column its halves. |
 | `dragslow.sh [n] [other\|same] [x] [y]` | A slow-redraw window dragged from the laptop to the left screen: it should end in a tile there, not where it was let go. |
 | `rowdown.sh [n]` | Claude's window (Electron) sent from the right half of the left screen to its bottom row: it should never drop onto the laptop screen below. |
