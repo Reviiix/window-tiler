@@ -58,7 +58,7 @@ func fillScreen(with window: MacWindow, in workspace: Workspace, because reason:
 }
 
 @MainActor
-private func otherWindows(sharingScreenWith window: MacWindow, in workspace: Workspace) -> [MacWindow] {
+func otherWindows(sharingScreenWith window: MacWindow, in workspace: Workspace) -> [MacWindow] {
     (workspace.rootTilingContainer.allLeafWindowsRecursive + workspace.floatingWindows)
         .compactMap { $0 as? MacWindow }
         .filter { $0 != window && $0.lifeStatus == .alive }
