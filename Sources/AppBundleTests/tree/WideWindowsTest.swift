@@ -3,36 +3,75 @@ import AppKit
 import Common
 import Testing
 
-/// Windows too wide to be side by side (autolayoutShapes.swift), on the laptop's 1480 points less a gap of 8.
+/// Windows too wide to be side by side, or too tall to be stacked (autolayoutShapes.swift), on the laptop's 1480 points
+/// less a gap of 8, by 856.
 @Suite
 struct WideWindowsTest {
-    private let room: CGFloat = 1472
+    private let room = ColumnRoom(width: 1472, height: 856, gap: 8)
+    private let whatsApp = CGSize(width: 800, height: 600), claude = CGSize(width: 600, height: 400)
+    private let unity = CGSize(width: 875, height: 328)
+
+    private func wide(_ widths: CGFloat...) -> [CGSize] { widths.map { CGSize(width: $0, height: 0) } }
 
     @Test func testColumnsThatFitAreLeftAlone() {
-        #expect(columnsThatFit([[0, 1], [2, 3]], widths: [875, 875, 0, 0], room: room, keeping: nil) == nil)
-        #expect(columnsThatFit([[0], [1, 2]], widths: [875, 600, 0], room: room, keeping: nil) == nil) // 3 over: near enough
+        #expect(columnsThatFit([[0, 1], [2, 3]], sizes: wide(875, 875, 0, 0), room: room, keeping: nil) == nil)
+        #expect(columnsThatFit([[0], [1, 2]], sizes: wide(875, 600, 0), room: room, keeping: nil) == nil) // 3 over: near enough
     }
 
     @Test func testWideWindowsShareAColumn() {
-        #expect(columnsThatFit([[0, 1], [2, 3]], widths: [875, 0, 875, 0], room: room, keeping: nil) == [[3, 1], [2, 0]])
-        #expect(columnsThatFit([[0], [1, 2]], widths: [875, 0, 875], room: room, keeping: nil) == [[1], [0, 2]])
+        #expect(columnsThatFit([[0, 1], [2, 3]], sizes: wide(875, 0, 875, 0), room: room, keeping: nil) == [[3, 1], [2, 0]])
+        #expect(columnsThatFit([[0], [1, 2]], sizes: wide(875, 0, 875), room: room, keeping: nil) == [[1], [0, 2]])
     }
 
     @Test func testTheWindowInUseStaysWhereItIs() {
-        #expect(columnsThatFit([[0, 1], [2, 3]], widths: [875, 0, 875, 0], room: room, keeping: 0) == [[0, 2], [1, 3]])
+        #expect(columnsThatFit([[0, 1], [2, 3]], sizes: wide(875, 0, 875, 0), room: room, keeping: 0) == [[0, 2], [1, 3]])
     }
 
     @Test func testThreeWideWindowsKeepTheirShape() {
-        #expect(columnsThatFit([[0, 1], [2, 3]], widths: [0, 875, 875, 875], room: room, keeping: nil) == nil)
+        #expect(columnsThatFit([[0, 1], [2, 3]], sizes: wide(0, 875, 875, 875), room: room, keeping: nil) == nil)
     }
 
     @Test func testOnlyTwoWideWindowsCanShareAScreen() {
-        #expect(canShareScreen(widths: [875, 875], room: room))
-        #expect(canShareScreen(widths: [875, 0, 875], room: room))
-        #expect(canShareScreen(widths: [875, 0, 875, 0], room: room))
-        #expect(!canShareScreen(widths: [875, 875, 875], room: room))
-        #expect(!canShareScreen(widths: [875, 0, 875, 875], room: room))
-        #expect(canShareScreen(widths: [875, 875, 875], room: 1920))
+        #expect(canShareScreen(sizes: wide(875, 875), room: room))
+        #expect(canShareScreen(sizes: wide(875, 0, 875), room: room))
+        #expect(canShareScreen(sizes: wide(875, 0, 875, 0), room: room))
+        #expect(!canShareScreen(sizes: wide(875, 875, 875), room: room))
+        #expect(!canShareScreen(sizes: wide(875, 0, 875, 875), room: room))
+        #expect(canShareScreen(sizes: wide(875, 875, 875), room: ColumnRoom(width: 1920, height: 1000, gap: 8)))
+    }
+
+    @Test func testATallWindowGetsAColumnToItself() {
+        #expect(columnsThatFit([[0], [1, 2]], sizes: [claude, claude, whatsApp], room: room, keeping: 2) == [[2], [1, 0]])
+        #expect(columnsThatFit([[0], [1, 2]], sizes: [whatsApp, claude, claude], room: room, keeping: nil) == nil)
+        // A window that will go lower can be under it.
+        #expect(doColumnsFit([[0, 1], [2, 3]], sizes: [whatsApp, .zero, claude, claude], room: room))
+    }
+
+    @Test func testATallWindowIsNotStackedWithOneOfUnknownHeight() {
+        // With a window that has just arrived, one that hasn't shown a limit is taken to need more than the 248 it
+        // would get under WhatsApp.
+        var arriving = room
+        arriving.leastHeight = 330
+        #expect(columnsThatFit([[0], [1, 2]], sizes: [.zero, claude, whatsApp], room: arriving, keeping: 2) == [[2], [1, 0]])
+        #expect(columnsThatFit([[0], [1, 2]], sizes: [.zero, .zero, whatsApp], room: arriving, keeping: 2) == [[2], [1, 0]])
+        #expect(!canShareScreen(sizes: [.zero, .zero, whatsApp, .zero], room: arriving))
+        #expect(canShareScreen(sizes: [.zero, claude, unity, .zero], room: arriving))
+        // Otherwise it's left where it is.
+        #expect(doColumnsFit([[0], [1, 2]], sizes: [.zero, .zero, whatsApp], room: room))
+    }
+
+    @Test func testATallWindowThatCannotShare() {
+        #expect(canShareScreen(sizes: [whatsApp, claude], room: room))
+        #expect(canShareScreen(sizes: [whatsApp, claude, claude], room: room))
+        #expect(!canShareScreen(sizes: [whatsApp, claude, claude, claude], room: room))
+        #expect(!canShareScreen(sizes: [whatsApp, unity], room: room)) // 1675 side by side, 936 stacked
+        #expect(!canShareScreen(sizes: [whatsApp, unity, claude], room: room))
+        #expect(canShareScreen(sizes: [unity, unity], room: room)) // stacked: that it's not wanted is another rule
+    }
+
+    @Test func testAHeightThatNoScreenShapeAllowsIsLeftOut() {
+        let terminal = CGSize(width: 0, height: 988)
+        #expect(canShareScreen(sizes: [terminal, claude, claude, claude], room: room))
     }
 
     @Test func testAWindowBiggerThanItsTileStaysOnScreen() {
