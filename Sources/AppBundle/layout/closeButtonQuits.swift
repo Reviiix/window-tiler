@@ -203,19 +203,28 @@ private func keepHidden(_ nsApp: NSRunningApplication, after pressed: PressedClo
     }
 }
 
-/// Where each Chromium browser keeps its data when it isn't started with a --user-data-dir of its own.
-private let chromiumDefaultDataDirs = [
-    "com.brave.Browser": NSHomeDirectory() + "/Library/Application Support/BraveSoftware/Brave-Browser",
-    "com.google.Chrome": NSHomeDirectory() + "/Library/Application Support/Google/Chrome",
-]
+/// Where a Chromium browser keeps its data when it isn't started with a --user-data-dir of its own: the folder its
+/// Info.plist names (a copy of Brave for one profile has its own), or else its maker's usual one. nil for other apps.
+@MainActor
+private func chromiumDefaultDataDir(of browser: NSRunningApplication) -> String? {
+    guard isChromiumBrowser(browser), let id = browser.bundleIdentifier else { return nil }
+    let named = browser.bundleURL.flatMap { Bundle(url: $0)?.object(forInfoDictionaryKey: "CrProductDirName") as? String }
+    let folder = named ?? (KnownBundleId(chromiumId: id) == .chrome ? "Google/Chrome" : "BraveSoftware/Brave-Browser")
+    return NSHomeDirectory() + "/Library/Application Support/" + folder
+}
+
+/// Whether `app` is Brave or Chrome, or a copy of one with an id of its own, and not a web app installed from it.
+private func isChromiumBrowser(_ app: NSRunningApplication) -> Bool {
+    app.bundleIdentifier.map { KnownBundleId(chromiumId: $0) != nil && !$0.contains(".app.") } ?? false
+}
 
 /// The names of the installed web apps (YouTube, YouTube Music) running from a Chromium browser's data folder. Each runs
-/// as an app of its own (`com.brave.Browser.app.<id>`), but the browser draws its windows, so quitting the browser
+/// as an app of its own (the browser's id, then `.app.<id>`), but the browser draws its windows, so quitting the browser
 /// closes them too. A copy of the browser started with another --user-data-dir (a Brave profile app) has web apps of
 /// its own, told apart by the data folder in each one's Info.plist; one whose folder can't be read is counted.
 @MainActor
 private func runningWebApps(of browser: NSRunningApplication, pid: pid_t) -> [String] {
-    guard let browserId = browser.bundleIdentifier, let defaultDataDir = chromiumDefaultDataDirs[browserId] else { return [] }
+    guard let browserId = browser.bundleIdentifier, let defaultDataDir = chromiumDefaultDataDir(of: browser) else { return [] }
     let dataDir = URL(fileURLWithPath: userDataDir(of: pid) ?? defaultDataDir).standardizedFileURL.path
     return NSWorkspace.shared.runningApplications.filter { webApp in
         guard !webApp.isTerminated, webApp.bundleIdentifier?.hasPrefix(browserId + ".app.") == true else { return false }
@@ -310,7 +319,7 @@ private func tabCount(in tabStrip: AXUIElement) -> Int {
 
 /// Whether ⌘W in `app` closes a tab, and with it a window that had only that tab: Brave and Chrome.
 func isQuitByCommandW(_ app: NSRunningApplication) -> Bool {
-    app.bundleIdentifier.map { chromiumDefaultDataDirs[$0] != nil } ?? false
+    isChromiumBrowser(app)
 }
 
 /// Starts looking, the moment ⌘W arrives, for the front window of the browser `bundleId` while it's still there. nil
