@@ -2,9 +2,11 @@ import AppKit
 import Common
 
 // ---------- Frame animation patch: a window that can't fit takes the screen ----------
-// A Unity editor won't go smaller than 875 by 328, so the laptop has room for two, stacked, and a third lay over them
-// whatever the shape. Leon's rule: a window that arrives (opened, restored from the Dock, dropped there) where it can't
-// be fitted in fills the screen, the others there are minimised, and it gets a red outline for a moment to say why.
+// Three windows that won't go narrower than 875 lay over each other on the laptop whatever the shape: it has room for
+// two, stacked. Leon's rule: a window that arrives (opened, restored from the Dock, dropped there) where it can't be
+// fitted in fills the screen, the others there are minimised, and it gets a red outline for a moment to say why. For
+// Unity editors (875 wide at least), being stacked doesn't count as fitting: they're side by side or one at a time.
+// Which windows this applies to is decided in autolayoutShapes.swift.
 
 /// Windows minimised to make room: when, and how many mouse presses there had been. One that shows again straight away
 /// with no press since (an app too busy to minimise it) wasn't asked for, so it doesn't take the screen in its turn.

@@ -206,7 +206,7 @@ private func quitAppOnceItsWindowHasGone(_ pressed: PressedCloseButton, cause: S
     nsApp.terminate()
 }
 
-private let unityEditorBundleId = "com.unity3d.UnityEditor5.x"
+let unityEditorBundleId = "com.unity3d.UnityEditor5.x"
 
 /// Unity Hub, hidden by its own red button, could be shown again straight away: a press on the red button of a Hub
 /// that isn't in front brings it forward too, and with a Unity editor busy, that can finish after the Hub has hidden,
