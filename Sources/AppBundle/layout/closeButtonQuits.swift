@@ -26,6 +26,8 @@ struct PressedCloseButton: Sendable {
 /// Mouse presses counted, so a window or app coming back can be told to be the user's doing or not.
 private let pressCount = OSAllocatedUnfairLock(initialState: 0)
 
+func mousePressCount() -> Int { pressCount.withLock { $0 } }
+
 /// When each app last hid itself (NSWorkspace's notice, by pid). The main thread can be held up for a second by a busy
 /// app, and an app can hide and be shown again in that time: by the time it's looked at, it has never been hidden.
 @MainActor private var hiddenAt: [pid_t: ContinuousClock.Instant] = [:]
