@@ -1,7 +1,14 @@
-// click x y [count] [cmd] | key <keycode>: synthetic left click (a double-click with count 2, a command-click with cmd) or key press
+// click x y [count] [cmd] | key <keycode> [cmd]: synthetic left click (a double-click with count 2, a command-click with cmd) or key press (with ⌘)
 import CoreGraphics; import Foundation
 let a = CommandLine.arguments
-if a[1] == "key" { let k = CGKeyCode(UInt16(a[2])!); CGEvent(keyboardEventSource: nil, virtualKey: k, keyDown: true)?.post(tap: .cghidEventTap); usleep(40_000); CGEvent(keyboardEventSource: nil, virtualKey: k, keyDown: false)?.post(tap: .cghidEventTap); exit(0) }
+if a[1] == "key" { 
+    let k = CGKeyCode(UInt16(a[2])!), flags: CGEventFlags = a.count > 3 && a[3] == "cmd" ? .maskCommand : []
+    for down in [true, false] {
+        let e = CGEvent(keyboardEventSource: nil, virtualKey: k, keyDown: down); if !flags.isEmpty { e?.flags = flags }
+        e?.post(tap: .cghidEventTap); usleep(40_000)
+    }
+    exit(0)
+}
 let p = CGPoint(x: Double(a[1])!, y: Double(a[2])!)
 func post(_ t: CGEventType) { CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap) }
 let count = a.count > 3 ? Int(a[3])! : 1

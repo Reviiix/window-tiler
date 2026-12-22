@@ -18,6 +18,9 @@ struct PressedCloseButton: Sendable {
     /// When the button was pressed (when it was looked for, straight after), and how many presses there had been.
     var pressedAt: ContinuousClock.Instant = .now
     var pressNumber = pressCount.withLock { $0 }
+    /// Whether the press was seen to be on a close button. If not, it was along the top of a browser's window, where
+    /// the tabs are, and only counts if the window goes.
+    var isOnButton = true
 }
 
 /// Mouse presses counted, so a window or app coming back can be told to be the user's doing or not.
@@ -99,8 +102,9 @@ private func startCloseButtonLookup(at point: CGPoint, pressedAt: TimeInterval) 
     Task.detached {
         let found = closeButton(at: point)
         let late = Int((ProcessInfo.processInfo.systemUptime - pressedAt) * 1000)
-        if found != nil || late > 150 {
-            logAnimated("red button: lookup done \(late) ms after the press, found \(found.map { "window \($0.windowId)" } ?? "none")")
+        let button = found.flatMap { $0.isOnButton ? $0 : nil }
+        if button != nil || late > 150 {
+            logAnimated("red button: lookup done \(late) ms after the press, found \(button.map { "window \($0.windowId)" } ?? "none")")
         }
         return found
     }
@@ -115,14 +119,31 @@ func quitAppIfCloseButtonClosedItsLastWindow(at point: Point) {
     guard abs(press.at.x - point.x) + abs(press.at.y - point.y) < 6 else {
         let moved = Int(abs(press.at.x - point.x) + abs(press.at.y - point.y))
         if isAnimatedLogOn {
-            Task.startUnstructured { if await press.lookup.value != nil { logAnimated("red button: the press moved \(moved) pt before it was let go") } }
+            Task.startUnstructured { if await press.lookup.value?.isOnButton == true { logAnimated("red button: the press moved \(moved) pt before it was let go") } }
         }
         return
     }
     Task.startUnstructured { @MainActor in
         guard let pressed = await press.lookup.value else { return }
-        try await quitAppOnceItsWindowHasGone(pressed, cause: "red button")
+        if pressed.isOnButton {
+            try await quitAppOnceItsWindowHasGone(pressed, cause: "red button")
+        } else if try await hasGoneSoon(pressed.windowId) {
+            try await quitAppOnceItsWindowHasGone(pressed, cause: "tab close button")
+        }
     }
+}
+
+/// Whether a window goes (not merely minimised) within a second and a half. Asked of the window server, not the app,
+/// which costs next to nothing: every click on a browser's tabs comes here.
+@MainActor
+private func hasGoneSoon(_ windowId: UInt32) async throws -> Bool {
+    let start = ContinuousClock.now
+    while start.duration(to: .now) < .milliseconds(1500) {
+        try await Task.sleep(for: .milliseconds(150))
+        let window = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowId) as? [[String: Any]]
+        if window?.isEmpty != false { return true }
+    }
+    return false
 }
 
 /// Quits the app whose window `pressed` names once that window has closed and left the app with none, as if Quit had
@@ -203,19 +224,28 @@ private func keepHidden(_ nsApp: NSRunningApplication, after pressed: PressedClo
     }
 }
 
-/// Where each Chromium browser keeps its data when it isn't started with a --user-data-dir of its own.
-private let chromiumDefaultDataDirs = [
-    "com.brave.Browser": NSHomeDirectory() + "/Library/Application Support/BraveSoftware/Brave-Browser",
-    "com.google.Chrome": NSHomeDirectory() + "/Library/Application Support/Google/Chrome",
-]
+/// Where a Chromium browser keeps its data when it isn't started with a --user-data-dir of its own: the folder its
+/// Info.plist names (a copy of Brave for one profile has its own), or else its maker's usual one. nil for other apps.
+@MainActor
+private func chromiumDefaultDataDir(of browser: NSRunningApplication) -> String? {
+    guard isChromiumBrowser(browser), let id = browser.bundleIdentifier else { return nil }
+    let named = browser.bundleURL.flatMap { Bundle(url: $0)?.object(forInfoDictionaryKey: "CrProductDirName") as? String }
+    let folder = named ?? (KnownBundleId(chromiumId: id) == .chrome ? "Google/Chrome" : "BraveSoftware/Brave-Browser")
+    return NSHomeDirectory() + "/Library/Application Support/" + folder
+}
+
+/// Whether `app` is Brave or Chrome, or a copy of one with an id of its own, and not a web app installed from it.
+private func isChromiumBrowser(_ app: NSRunningApplication) -> Bool {
+    app.bundleIdentifier.map { KnownBundleId(chromiumId: $0) != nil && !$0.contains(".app.") } ?? false
+}
 
 /// The names of the installed web apps (YouTube, YouTube Music) running from a Chromium browser's data folder. Each runs
-/// as an app of its own (`com.brave.Browser.app.<id>`), but the browser draws its windows, so quitting the browser
+/// as an app of its own (the browser's id, then `.app.<id>`), but the browser draws its windows, so quitting the browser
 /// closes them too. A copy of the browser started with another --user-data-dir (a Brave profile app) has web apps of
 /// its own, told apart by the data folder in each one's Info.plist; one whose folder can't be read is counted.
 @MainActor
 private func runningWebApps(of browser: NSRunningApplication, pid: pid_t) -> [String] {
-    guard let browserId = browser.bundleIdentifier, let defaultDataDir = chromiumDefaultDataDirs[browserId] else { return [] }
+    guard let browserId = browser.bundleIdentifier, let defaultDataDir = chromiumDefaultDataDir(of: browser) else { return [] }
     let dataDir = URL(fileURLWithPath: userDataDir(of: pid) ?? defaultDataDir).standardizedFileURL.path
     return NSWorkspace.shared.runningApplications.filter { webApp in
         guard !webApp.isTerminated, webApp.bundleIdentifier?.hasPrefix(browserId + ".app.") == true else { return false }
@@ -264,8 +294,10 @@ private func quitHiddenUnityHubOnceEditorsAreGone(cause: String) {
 /// press isn't on either, and the window's app, which is busy with the press itself, isn't asked what's there.
 private let closeButtonReach = CGSize(width: 120, height: 60)
 
-/// The window whose red button, or the close button of its only tab, is at `point`, if that's what is there. Asked of
-/// that window's app only, quickly.
+/// The window whose red button is at `point`, if that's what is there. Asked of that window's app only, quickly. In
+/// Brave or Chrome, a press anywhere along the top gives its window too (`isOnButton` false), as it may be on the
+/// close button of the only tab. The browser isn't asked: its first answer can come after a quick click has closed the
+/// window, and Brave 159 names an empty group over its tabs instead of the button.
 private func closeButton(at point: CGPoint) -> PressedCloseButton? {
     // The frontmost ordinary window under the point.
     let windows = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
@@ -281,25 +313,19 @@ private func closeButton(at point: CGPoint) -> PressedCloseButton? {
         let windowId = (window[kCGWindowNumber as String] as? Int).map({ UInt32($0) })
     else { return nil }
     guard point.y - frame.minY <= closeButtonReach.height else { return nil }
-    let app = AXUIElementCreateApplication(pid)
-    AXUIElementSetMessagingTimeout(app, 0.3)
-    var element: AXUIElement?
-    guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &element) == .success, let element else { return nil }
     // (At the right in an app laid out from right to left.)
-    let isNearCorner = min(point.x - frame.minX, frame.maxX - point.x) <= closeButtonReach.width
-    if isNearCorner && axString(element, kAXSubroleAttribute) == "AXCloseButton" || isOnlyTabsCloseButton(element) {
-        return PressedCloseButton(pid: pid, windowId: windowId)
+    if min(point.x - frame.minX, frame.maxX - point.x) <= closeButtonReach.width {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.3)
+        var element: AXUIElement?
+        if AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &element) == .success, let element,
+           axString(element, kAXSubroleAttribute) == "AXCloseButton"
+        {
+            return PressedCloseButton(pid: pid, windowId: windowId)
+        }
     }
-    return nil
-}
-
-/// Whether `element` is the close button of a window's only tab, in Brave's or Chrome's tab strip: a button in a tab
-/// (subrole AXTabButton) that has no other tab beside it.
-private func isOnlyTabsCloseButton(_ element: AXUIElement) -> Bool {
-    guard axString(element, kAXRoleAttribute) == "AXButton", let tab = axElement(element, kAXParentAttribute),
-          axString(tab, kAXSubroleAttribute) == "AXTabButton", let tabs = axElement(tab, kAXParentAttribute)
-    else { return false }
-    return tabCount(in: tabs) == 1
+    guard let nsApp = NSRunningApplication(processIdentifier: pid), isChromiumBrowser(nsApp) else { return nil }
+    return PressedCloseButton(pid: pid, windowId: windowId, isOnButton: false)
 }
 
 private func tabCount(in tabStrip: AXUIElement) -> Int {
@@ -310,7 +336,7 @@ private func tabCount(in tabStrip: AXUIElement) -> Int {
 
 /// Whether ⌘W in `app` closes a tab, and with it a window that had only that tab: Brave and Chrome.
 func isQuitByCommandW(_ app: NSRunningApplication) -> Bool {
-    app.bundleIdentifier.map { chromiumDefaultDataDirs[$0] != nil } ?? false
+    isChromiumBrowser(app)
 }
 
 /// Starts looking, the moment ⌘W arrives, for the front window of the browser `bundleId` while it's still there. nil

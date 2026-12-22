@@ -45,11 +45,10 @@ final class MacApp: AbstractApp {
         self.pid = pid
         self.rawAppBundleId = nsApp.bundleIdentifier
         // Frame animation patch: a browser's installed web apps (YouTube, YouTube Music) run under ids of their own, but
-        // their windows are the browser's and need the same handling (picture-in-picture, the tab-drag exemptions).
+        // their windows are the browser's and need the same handling (picture-in-picture, the tab-drag exemptions). So do
+        // those of a copy of the browser with an id of its own (Brave Business).
         self.appId = nsApp.bundleIdentifier.flatMap { id in
-            KnownBundleId(rawValue: id)
-                ?? (id.hasPrefix("com.brave.Browser.app.") ? .braveBrowser : nil)
-                ?? (id.hasPrefix("com.google.Chrome.app.") ? .chrome : nil)
+            KnownBundleId(rawValue: id) ?? KnownBundleId(chromiumId: id)
         }
         assert(!axSubscriptions.isEmpty)
         self.appAxSubscriptions = .init(axSubscriptions)
@@ -358,7 +357,10 @@ final class MacApp: AbstractApp {
     func forgetClosedWindow(_ windowId: OpaqueWindowId) {
         dropResizeStandIn(windowId)
         guard let nativeId = nativeWindowId(of: windowId) else { return }
-        WindowLeastSizes.shared.forget(pid: pid, id: nativeId)
+        // Not of one that's still there: some apps (Unity) stop listing a minimised window, so it's collected, and
+        // registered again when it's restored. Its limit had to be found out afresh every time, a second or more in
+        // which it lay over its neighbour.
+        if windowServerRect(nativeId) == nil { WindowLeastSizes.shared.forget(pid: pid, id: nativeId) }
         _ = thread?.runInLoopAsync(job: RunLoopJob(.nonCancellable)) { [frameAnimator] _ in frameAnimator.threadGuarded.windowClosed(nativeId) }
     }
 

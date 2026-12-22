@@ -22,10 +22,10 @@ quit if the tool launched it.
 | `wins` | Every window: id, pid, on screen or not, x y w h, owner. Also the screens. |
 | `trackall <ms> <interval ms>` | Samples every window's frame for a while. One line per change: time, id, owner, x y w h. With `TRACKALL_START` set, the first line gives its start in the debug log's clock. |
 | `drag x1 y1 x2 y2 [ms] [hold ms]` | A mouse drag. |
-| `click x y [count] [cmd]` / `click key <keycode>` | A click (a double-click with count 2, a command-click with cmd) or a key press. |
+| `click x y [count] [cmd]` / `click key <keycode> [cmd]` | A click (a double-click with count 2, a command-click with cmd) or a key press (with ⌘). |
 | `dockicon <app name>` | Where that app's Dock icon is (one line per icon for an app open twice). |
 | `badges` | Window Tiler's Dock badges: where each is and how wide (a badge for two screens is wider). |
-| `closebutton <window id>` | Where that window's red button is. |
+| `closebutton <window id> [tab <n>]` | Where that window's red button is, or the × of tab n in Brave or Chrome (tab 0: how many tabs). |
 | `unmin <window id>...` | Un-minimises those windows, whoever's they are: for tests that minimise windows they didn't open. |
 | `analyze.py <trace> <window id>` | Steps, gaps between steps and direction changes for one window in a `trackall` trace. |
 | `matrix.py --seed N --steps N` | A random walk of opens, closes, moves, swaps, drags, minimises, tabs and full screens on test windows of every kind. After each action it checks every screen is in one of the 1 to 4 window shapes and that nothing jumped, wobbled or was slow to settle. Results in `runs/<stamp>-seedN/log.txt`. `--only a,b` limits the actions. |
@@ -36,6 +36,7 @@ quit if the tool launched it.
 | `least.sh [monitor] [minw] [minh]` | A window that can't shrink to its tile: it should get the room it needs and its neighbour the rest. |
 | `leastdrag.sh [monitor]` | Beside such a window: the divider should follow a drag and stay where it's left, and dragging the neighbour across it should swap them once. |
 | `leaststale.sh [minw] [minh] [real]` | A window that needed more than its share, and then doesn't: the two should go back to the same size. With `real` it still does, and should keep its room without being seen to change size. |
+| `widepair.sh` | Windows too wide to be side by side on the laptop: two should be stacked, or share a column beside a plain one; three can't fit, but none should be off the screen; one minimised and restored should have its room at once. Minimises the windows that are open, and puts them back. |
 | `tabs.sh [monitor] [other\|same] [n] [extra]` | New tabs in a tab group that shares a column (with `extra` more windows on the screen): the group should keep its slot and the column its halves. |
 | `dragslow.sh [n] [other\|same] [x] [y]` | A slow-redraw window dragged from the laptop to the left screen: it should end in a tile there, not where it was let go. |
 | `rowdown.sh [n]` | Claude's window (Electron) sent from the right half of the left screen to its bottom row: it should never drop onto the laptop screen below. |
@@ -48,6 +49,7 @@ quit if the tool launched it.
 | `tabmin.sh [monitor] [tabs]` | Minimises and restores a tab group beside a plain window: the group should come back to its slot on the same screen, its background tabs never get tiles, and nothing else move. |
 | `sameframe.sh [monitor]` | A second window opened exactly on top of the first, as a JetBrains IDE opens a second project: each should get a tile of its own, with no hand-overs between them. |
 | `closequit.sh [monitor]` | The red button: closing one of two windows leaves the app open, the last one (or one that only hides, as Slack's does) quits it, and one beside a minimised window doesn't. |
+| `bravetab.sh [app]` | A throwaway Brave with a temporary profile: the × of its last window's only tab, or ⌘W there, should quit it. The × of one of two tabs, or in one of two windows, shouldn't, nor while one of its web apps (a stand-in) is open. |
 | `hubclose.sh [monitor] [plain\|behind\|back\|hub]` | A test app whose red button hides the whole app, as Unity Hub's does: it should stay hidden (and be asked to quit). `back` shows it again 50 ms later, `hub` runs it as a Unity Hub (needs a Unity editor open), which should be hidden again. |
 | `hubaftereditor.sh [shown]` | A stand-in Unity Hub, hidden, and a stand-in editor that quits by itself (not its red button): the Hub should be quit after it. With `shown`, the Hub has a window showing and should be left running. |
 | `dockscreen.sh [from]` | Opens test windows with focus on another screen: each should open on the Dock's screen, a second one of the same app too, one minimised on another screen when it's restored, and ones too wide for a share of it. |
