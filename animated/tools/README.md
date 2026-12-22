@@ -36,6 +36,7 @@ quit if the tool launched it.
 | `least.sh [monitor] [minw] [minh]` | A window that can't shrink to its tile: it should get the room it needs and its neighbour the rest. |
 | `leastdrag.sh [monitor]` | Beside such a window: the divider should follow a drag and stay where it's left, and dragging the neighbour across it should swap them once. |
 | `leaststale.sh [minw] [minh] [real]` | A window that needed more than its share, and then doesn't: the two should go back to the same size. With `real` it still does, and should keep its room without being seen to change size. |
+| `widepair.sh` | Windows too wide to be side by side on the laptop: two should be stacked, or share a column beside a plain one; three can't fit, but none should be off the screen; one minimised and restored should have its room at once. Minimises the windows that are open, and puts them back. |
 | `tabs.sh [monitor] [other\|same] [n] [extra]` | New tabs in a tab group that shares a column (with `extra` more windows on the screen): the group should keep its slot and the column its halves. |
 | `dragslow.sh [n] [other\|same] [x] [y]` | A slow-redraw window dragged from the laptop to the left screen: it should end in a tile there, not where it was let go. |
 | `rowdown.sh [n]` | Claude's window (Electron) sent from the right half of the left screen to its bottom row: it should never drop onto the laptop screen below. |
