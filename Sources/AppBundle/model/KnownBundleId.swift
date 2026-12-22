@@ -34,6 +34,14 @@ enum KnownBundleId: String, Equatable {
     case vscode = "com.microsoft.VSCode"
     case vscodium = "com.vscodium"
 
+    /// Frame animation patch: Brave or Chrome, from its own id or one that starts with it: a copy of the browser for one
+    /// profile (`com.brave.Browser.business`), or a web app installed from it (`com.brave.Browser.app.<id>`).
+    init?(chromiumId id: String) {
+        guard let browser = [KnownBundleId.braveBrowser, .chrome].first(where: { id == $0.rawValue || id.hasPrefix($0.rawValue + ".") })
+        else { return nil }
+        self = browser
+    }
+
     var isFirefox: Bool {
         self == .mozillaFirefox
             || self == .mozillaFirefoxDeveloperEdition
