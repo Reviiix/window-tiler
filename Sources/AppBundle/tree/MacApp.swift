@@ -357,7 +357,10 @@ final class MacApp: AbstractApp {
     func forgetClosedWindow(_ windowId: OpaqueWindowId) {
         dropResizeStandIn(windowId)
         guard let nativeId = nativeWindowId(of: windowId) else { return }
-        WindowLeastSizes.shared.forget(pid: pid, id: nativeId)
+        // Not of one that's still there: some apps (Unity) stop listing a minimised window, so it's collected, and
+        // registered again when it's restored. Its limit had to be found out afresh every time, a second or more in
+        // which it lay over its neighbour.
+        if windowServerRect(nativeId) == nil { WindowLeastSizes.shared.forget(pid: pid, id: nativeId) }
         _ = thread?.runInLoopAsync(job: RunLoopJob(.nonCancellable)) { [frameAnimator] _ in frameAnimator.threadGuarded.windowClosed(nativeId) }
     }
 

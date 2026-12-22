@@ -13,7 +13,8 @@ import Common
 // A fifth window arriving on a screen moves to the visible screen with the fewest windows, if one has fewer than 4;
 // when every screen is full it floats instead.
 // A window that needs more than its share (a Unity editor won't go narrower than 875, more than half the laptop) takes
-// what it needs and its neighbours get narrower (TilingContainer.fittedSizes); it isn't sent to another screen.
+// what it needs and its neighbours get narrower (TilingContainer.fittedSizes); it isn't sent to another screen. Windows
+// too wide to be side by side share a column instead, and two on their own are stacked (keepWideWindowsInOneColumn).
 // Only runs when the window set of a screen changes. A newly arrived window (opened, dropped from another monitor, or
 // moved here) gets the slot that moves the others least: 2 -> right, 3 -> bottom right, 4 -> bottom left.
 // When windows only go away, the layout Window Tiler collapses to is kept, except two windows left
@@ -83,7 +84,73 @@ func applyAutolayoutShapes() {
         arrange(root, order)
     }
     returningSlots.removeAll()
+    for workspace in Workspace.all where workspace.isVisible { keepWideWindowsInOneColumn(workspace) }
     for workspace in Workspace.all { workspace.normalizeContainers() }
+}
+
+/// Screens whose two windows are stacked because they don't fit side by side.
+@MainActor private var stackedToFit: Set<String> = []
+
+/// Two Unity editors (875 wide at least) don't fit side by side on the laptop (1480). One in each column, they lay over
+/// each other or poked off the screen, though stacked in one column they both fit. Looked at on every pass, as a
+/// window's limit is only found out once it has refused its tile. With no arrangement that fits (three editors), the
+/// shape is left as it is.
+@MainActor
+private func keepWideWindowsInOneColumn(_ workspace: Workspace) {
+    let root = workspace.rootTilingContainer
+    let windows = slotOrder(root)
+    guard root.layout == .tiles, (2...maxWindowsPerScreen).contains(windows.count), !isLeftMouseButtonDown else { return }
+    let monitor = workspace.workspaceMonitorInfo
+    let gap = CGFloat(ResolvedGaps(gaps: config.gaps, monitor: monitor).inner.get(.h))
+    let room = monitor.visibleRectPaddedByOuterGaps.width - gap
+    let widths = windows.map(\.leastSize.width)
+    if windows.count == 2 {
+        let fits = doColumnsFit([[0], [1]], widths: widths, room: room)
+        if !fits, root.orientation == .h {
+            logAnimated("\(windows.map(\.windowId)) don't fit side by side on \(workspace.name) (\(widths) in \(room)): stacked")
+            arrange(root, windows)
+            root.changeOrientation(.v)
+            stackedToFit.insert(workspace.name)
+        } else if fits, stackedToFit.remove(workspace.name) != nil, root.orientation == .v {
+            arrange(root, windows)
+        }
+        return
+    }
+    stackedToFit.remove(workspace.name)
+    // Only the shapes built here: two columns, of one or two windows.
+    let columns = root.inhabitedChildren.map { ($0 as? Window).map { [$0] } ?? $0.allInhabitedLeafWindowsRecursive }
+    guard root.orientation == .h, columns.count == 2, columns.allSatisfy({ $0.count <= 2 }),
+          root.inhabitedChildren.allSatisfy({ ($0 as? TilingContainer).map { $0.orientation == .v && $0.layout == .tiles } ?? true })
+    else { return }
+    let slots = columns.map { $0.compactMap { windows.firstIndex(of: $0) } }
+    // The window used last stays where it is if it can: it may just have been dropped there.
+    let inUse = root.mostRecentWindowRecursive.flatMap { windows.firstIndex(of: $0) }
+    guard let fitting = columnsThatFit(slots, widths: widths, room: room, keeping: inUse) else { return }
+    logAnimated("\(windows.map(\.windowId)) don't fit in their columns on \(workspace.name) (\(widths) in \(room)): \(fitting)")
+    // (`arrange` puts the window that has a column to itself on the left.)
+    arrange(root, fitting.sorted { $0.count < $1.count }.flatMap { $0 }.map { windows[$0] })
+}
+
+/// Whether columns of windows (by index in `widths`, their least widths) fit beside each other. A few points over is
+/// let go: they overlap by less than anyone would notice, which is better than another shape.
+func doColumnsFit(_ columns: [[Int]], widths: [CGFloat], room: CGFloat) -> Bool {
+    columns.reduce(CGFloat(0)) { $0 + max(leastSizeOfAnyWindow, $1.map { widths[$0] }.max() ?? 0) } <= room + 24
+}
+
+/// `columns` (two) with one window of each swapped, so they fit beside each other. Nil if they do already, or if no
+/// swap makes them. A swap that leaves the window `keeping` where it is comes first.
+func columnsThatFit(_ columns: [[Int]], widths: [CGFloat], room: CGFloat, keeping: Int?) -> [[Int]]? {
+    guard columns.count == 2, !doColumnsFit(columns, widths: widths, room: room) else { return nil }
+    var fitting: [[Int]]? = nil
+    for a in columns[0] {
+        for b in columns[1] {
+            let swapped = columns.map { $0.map { $0 == a ? b : $0 == b ? a : $0 } }
+            guard doColumnsFit(swapped, widths: widths, room: room) else { continue }
+            if a != keeping && b != keeping { return swapped }
+            fitting = fitting ?? swapped
+        }
+    }
+    return fitting
 }
 
 /// Where the windows that have left the tiles for a while were (minimised, or their app hidden): the screen, and the

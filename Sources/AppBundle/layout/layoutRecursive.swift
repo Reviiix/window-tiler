@@ -52,7 +52,11 @@ extension TreeNode {
                 if window.windowId != currentlyManipulatedWithMouseWindowId {
                     lastAppliedLayoutVirtualRect = virtual
                     // Frame animation patch: a window that keeps its proportions is asked for what it will take.
-                    let physicalRect = window.lockedProportions.map { physicalRect.fitted(to: $0) } ?? physicalRect
+                    // One that can't be as small as its tile is asked for the size it will be, moved to stay on screen.
+                    let screen = context.workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
+                    let physicalRect = window.lockedProportions.map { physicalRect.fitted(to: $0) }
+                        ?? (isAutolayoutOn ? physicalRect.grown(to: window.leastSize, on: screen) : physicalRect)
+                    let point = physicalRect.topLeftCorner
                     let (width, height) = (physicalRect.width, physicalRect.height)
                     if window.isFullscreen && window == context.workspace.rootTilingContainer.mostRecentWindowRecursive {
                         lastAppliedLayoutPhysicalRect = nil
@@ -63,7 +67,6 @@ extension TreeNode {
                         window.isFullscreen = false
                         // Frame animation patch: a new window's first layout frame grows it into its tile.
                         if let window = window as? MacWindow, window.macApp.takeGrowIn(window.windowId) {
-                            let screen = context.workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
                             window.macApp.setAxFrame(window.windowId, point, CGSize(width: width, height: height),
                                                      growFrom: physicalRect.growInStart(on: screen))
                         } else if isTilingWindowBeingMovedWithMouse, let window = window as? MacWindow {
@@ -301,7 +304,30 @@ extension Rect {
     }
 }
 
+extension Rect {
+    /// Frame animation patch: at least `least` in size, moved left and up as far as needed to stay on `screen`. (When
+    /// the windows beside it leave too little room, it lies over them, but no part of it is off the screen.) A size
+    /// that doesn't fit on the screen at all is left out.
+    func grown(to least: CGSize, on screen: Rect) -> Rect {
+        let isWider = least.width > width + 1 && least.width <= screen.width
+        let isTaller = least.height > height + 1 && least.height <= screen.height
+        return Rect(
+            topLeftX: isWider ? max(screen.minX, min(topLeftX, screen.maxX - least.width)) : topLeftX,
+            topLeftY: isTaller ? max(screen.minY, min(topLeftY, screen.maxY - least.height)) : topLeftY,
+            width: isWider ? least.width : width,
+            height: isTaller ? least.height : height,
+        )
+    }
+}
+
 extension Window {
+    /// Frame animation patch: the smallest size it has shown it will go to (zero: no limit known that way).
+    @MainActor
+    var leastSize: CGSize {
+        guard let window = self as? MacWindow, let nativeId = window.macApp.nativeWindowId(of: windowId) else { return .zero }
+        return WindowLeastSizes.shared.get(pid: window.macApp.pid, id: nativeId)
+    }
+
     /// Frame animation patch: width over height, if the window has shown that it keeps them (WindowLeastSizes).
     @MainActor
     fileprivate var lockedProportions: CGFloat? {
@@ -317,8 +343,7 @@ extension TreeNode {
     func leastSize(_ orientation: Orientation, rawGap: CGFloat) -> CGFloat {
         switch nodeCases {
             case .window(let window):
-                guard let window = window as? MacWindow, let nativeId = window.macApp.nativeWindowId(of: window.windowId) else { return 0 }
-                let least = WindowLeastSizes.shared.get(pid: window.macApp.pid, id: nativeId)
+                let least = window.leastSize
                 return orientation == .h ? least.width : least.height
             case .tilingContainer(let container):
                 guard container.layout == .tiles else { return 0 }
