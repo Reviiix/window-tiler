@@ -19,8 +19,8 @@ show() { echo "-- $1 ($(outline))"; ./bin/wins | grep twide | awk '$3==1{print "
 wide="open minw=875 minh=328"
 do_ 1 $wide; sleep 1; do_ 2 $wide; sleep 4; show "1 two: stacked, no outline"
 do_ 3 $wide; for i in {1..30}; do sleep 0.2; [ "$(outline)" = "red outline" ] && break; done; sleep 0.8
-show "2 a third, new: it fills the screen ($(id 3)), red outline"; sleep 3; show "3 a moment later: the same, no outline"
-do_ 1 "unmin $(id 1)"; sleep 2; show "4 the first restored: it fits, two stacked, no outline"
+show "2 a third, new: it fills the screen ($(id 3)); the outline was round the two that went, as its limit is not known yet"; sleep 3; show "3 a moment later: the same, no outline"
+do_ 1 "unmin $(id 1)"; sleep 4; show "4 the first restored: it fits, two stacked, no outline"
 do_ 2 "unmin $(id 2)"; sleep 1; show "5 the second restored: it fills the screen ($(id 2)), red outline"; sleep 3
 do_ 1 "unmin $(id 1)"; sleep 3; do_ 4 open; sleep 1.8; show "6 a plain one: the two wide ones give way, no outline"; do_ 4 open; sleep 1
 do_ 3 "unmin $(id 3)"; sleep 1; show "7 the third restored beside two plain ones: they share, no outline"

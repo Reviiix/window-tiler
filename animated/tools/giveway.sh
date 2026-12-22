@@ -27,7 +27,8 @@ wide="minw=875 minh=328"
 do_ 1 "open $wide"; sleep 2.5; show "an editor on its own"
 do_ 3 open; sleep 0.45; show "0.45 s after a plain one opened: the editor where it was, red outline"; shot outline
 sleep 1.6; show "2 s: the plain one has the screen"; shot after
-do_ 1 "unmin $(id 1)"; sleep 2; show "the editor restored: they share"
+# (Back within three seconds without a click, it would be taken for one that never went.)
+sleep 2; do_ 1 "unmin $(id 1)"; sleep 2; show "the editor restored: they share"
 do_ 4 open; sleep 2; show "a second plain one: the editor gives way, the plain ones side by side"
 do_ 5 open; sleep 1; do_ 1 "unmin $(id 1)"; sleep 2; show "a third, and the editor restored: four"
 do_ 3 open; sleep 2.2; show "a fifth: the editor gives way to it, four plain ones"
