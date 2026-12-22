@@ -74,6 +74,33 @@ struct WideWindowsTest {
         #expect(canShareScreen(sizes: [terminal, claude, claude, claude], room: room))
     }
 
+    private func going(_ sizes: CGSize..., arrival: Int, staying: Set<Int> = []) -> [Int] {
+        tooBigForAnEvenShare(sizes: sizes, arrival: arrival, canGo: sizes.indices.map { !staying.contains($0) }, room: room)
+    }
+
+    @Test func testAWindowTooBigForAnEvenShareGivesWay() {
+        #expect(going(unity, claude, arrival: 1) == [0])
+        #expect(going(whatsApp, claude, arrival: 1) == [0])
+        #expect(going(unity, unity, claude, arrival: 2) == [0, 1])
+        #expect(going(claude, unity, .zero, .zero, arrival: 3) == [1])
+        // The one arriving is the one that's too big, or it's of the same app.
+        #expect(going(claude, unity, arrival: 1) == [])
+        #expect(going(unity, .zero, arrival: 1, staying: [0]) == [])
+        // Only a few points over.
+        #expect(going(CGSize(width: 752, height: 375), claude, arrival: 1) == [])
+        #expect(tooBigForAnEvenShare(sizes: [unity, claude], arrival: 1, canGo: [true, true], room: ColumnRoom(width: 1904, height: 1000, gap: 8)) == [])
+    }
+
+    @Test func testAWindowTooTallForAnEvenShareGivesWay() {
+        let tall = CGSize(width: 600, height: 600)
+        #expect(going(tall, claude, arrival: 1) == [])
+        #expect(going(tall, claude, claude, arrival: 2) == []) // the column on its own
+        #expect(going(tall, tall, claude, arrival: 2) == [1])
+        #expect(going(claude, tall, claude, claude, arrival: 3) == [1])
+        #expect(going(claude, claude, claude, tall, arrival: 3) == []) // it's the one arriving
+        #expect(going(CGSize(width: 0, height: 988), claude, claude, claude, arrival: 3) == [])
+    }
+
     @Test func testAWindowBiggerThanItsTileStaysOnScreen() {
         let screen = Rect(topLeftX: 8, topLeftY: 36, width: 1480, height: 856)
         let right = Rect(topLeftX: 752, topLeftY: 468, width: 736, height: 424).grown(to: CGSize(width: 875, height: 0), on: screen)

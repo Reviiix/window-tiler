@@ -6,6 +6,8 @@ import Common
 // two, stacked. Leon's rule: a window that arrives (opened, restored from the Dock, dropped there) where it can't be
 // fitted in fills the screen, the others there are minimised, and it gets a red outline for a moment to say why. For
 // Unity editors (875 wide at least), being stacked doesn't count as fitting: they're side by side or one at a time.
+// The other way round, a window that's there already and won't go as small as its share when another arrives has to
+// give way: it gets the red outline where it is, then it's minimised, and the others share its room.
 // Which windows this applies to is decided in autolayoutShapes.swift.
 
 /// Windows minimised to make room: when, and how many mouse presses there had been. One that shows again straight away
@@ -34,6 +36,67 @@ func fillScreenAsNothingFits(with window: MacWindow, in workspace: Workspace) {
     showDidNotFitOutline(around: window, on: workspace)
 }
 
+/// Windows with a red outline that are about to be minimised, by screen, and when.
+@MainActor private var givingWay: [String: (windows: Set<OpaqueWindowId>, at: CFAbsoluteTime)] = [:]
+/// Long enough to see which window it is.
+private let giveWayAfter: CFTimeInterval = 0.5
+
+/// Nothing is laid out on a screen while a window there has its outline: the one that arrived waits out of sight (or
+/// where it was restored) for the room, rather than being squeezed in beside it first.
+@MainActor
+func isWaitingForWindowsToGiveWay(_ workspace: Workspace) -> Bool {
+    givingWay[workspace.name].map { CFAbsoluteTimeGetCurrent() < $0.at } ?? false
+}
+
+/// Called on every pass with the windows that have to go. The first time they get their outline; once that's been seen
+/// they're minimised, and taken out of the tiles here and now. False if there's nothing to do.
+@MainActor
+func giveWay(_ windows: [MacWindow], on workspace: Workspace, atOnce: Bool = false) -> Bool {
+    guard !windows.isEmpty else {
+        givingWay[workspace.name] = nil
+        return false
+    }
+    let ids = Set(windows.map(\.windowId))
+    let now = CFAbsoluteTimeGetCurrent()
+    // (One left from a while ago, when the window that had arrived went again, doesn't count.)
+    let isNew = givingWay[workspace.name].map { $0.windows != ids || now - $0.at > 1 } ?? true
+    if isNew {
+        logAnimated("windows \(windows.map(\.windowId)) won't go as small as their share on \(workspace.name): giving way")
+        for window in windows { showGivingWayOutline(around: window) }
+        if !atOnce {
+            givingWay[workspace.name] = (ids, now + giveWayAfter)
+            Task.startUnstructured { @MainActor in
+                try await Task.sleep(for: .milliseconds(Int(giveWayAfter * 1000) + 20))
+                scheduleCancellableCompleteRefreshSession(.ax("giveWay"))
+            }
+        }
+    }
+    if isWaitingForWindowsToGiveWay(workspace) { return true }
+    givingWay[workspace.name] = nil
+    minimisedToMakeRoom = minimisedToMakeRoom.filter { now - $0.value.at < 3 }
+    for window in windows {
+        minimisedToMakeRoom[window.windowId] = (now, mousePressCount())
+        window.minimiseAtOnce()
+    }
+    return true
+}
+
+/// A red outline round `window` where it is, until it's minimised.
+@MainActor
+private func showGivingWayOutline(around window: MacWindow) {
+    guard let nativeId = window.macApp.nativeWindowId(of: window.windowId), let rect = windowServerRect(nativeId),
+          let new = makeOutline(around: rect)
+    else { return }
+    new.orderFrontRegardless()
+    Task.startUnstructured { @MainActor in
+        defer { new.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(Int(giveWayAfter * 1000)))
+        fadeOut(new, over: givingWayFade)
+        try await Task.sleep(for: .milliseconds(Int(givingWayFade * 1000)))
+    }
+}
+
+private let givingWayFade: CFTimeInterval = 0.2
 private let outlineWidth: CGFloat = 4
 /// About the corners of a macOS window.
 private let windowCornerRadius: CGFloat = 16
@@ -46,26 +109,8 @@ private let outlineFade: CFTimeInterval = 0.4
 /// seconds, or as soon as the window stops filling the screen.
 @MainActor
 private func showDidNotFitOutline(around window: MacWindow, on workspace: Workspace) {
-    guard let mainScreenHeight = NSScreen.screens.first?.frame.height else { return }
-    let tile = workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
-    let frame = NSRect(x: tile.topLeftX, y: mainScreenHeight - tile.topLeftY - tile.height, width: tile.width, height: tile.height)
-        .insetBy(dx: -outlineWidth, dy: -outlineWidth)
     outline?.orderOut(nil)
-    let new = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-    new.isReleasedWhenClosed = false
-    new.isOpaque = false
-    new.backgroundColor = .clear
-    new.hasShadow = false
-    new.ignoresMouseEvents = true
-    new.level = .floating
-    new.collectionBehavior = [.transient, .ignoresCycle]
-    let view = NSView(frame: NSRect(origin: .zero, size: frame.size))
-    view.wantsLayer = true
-    view.layer?.borderWidth = outlineWidth
-    view.layer?.borderColor = NSColor.systemRed.cgColor
-    view.layer?.cornerRadius = windowCornerRadius + outlineWidth
-    view.layer?.cornerCurve = .continuous
-    new.contentView = view
+    guard let new = makeOutline(around: workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps) else { return }
     outline = new
     Task.startUnstructured { @MainActor in
         defer {
@@ -81,15 +126,39 @@ private func showDidNotFitOutline(around window: MacWindow, on workspace: Worksp
             try await Task.sleep(for: .milliseconds(50))
             guard outline === new, window.isAlone(on: workspace) else { return }
         }
-        fadeOut(new)
+        fadeOut(new, over: outlineFade)
         try await Task.sleep(for: .milliseconds(Int(outlineFade * 1000)))
     }
 }
 
+/// Not on screen yet.
 @MainActor
-private func fadeOut(_ window: NSWindow) {
+private func makeOutline(around tile: Rect) -> NSWindow? {
+    guard let mainScreenHeight = NSScreen.screens.first?.frame.height else { return nil }
+    let frame = NSRect(x: tile.topLeftX, y: mainScreenHeight - tile.topLeftY - tile.height, width: tile.width, height: tile.height)
+        .insetBy(dx: -outlineWidth, dy: -outlineWidth)
+    let new = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    new.isReleasedWhenClosed = false
+    new.isOpaque = false
+    new.backgroundColor = .clear
+    new.hasShadow = false
+    new.ignoresMouseEvents = true
+    new.level = .floating
+    new.collectionBehavior = [.transient, .ignoresCycle]
+    let view = NSView(frame: NSRect(origin: .zero, size: frame.size))
+    view.wantsLayer = true
+    view.layer?.borderWidth = outlineWidth
+    view.layer?.borderColor = NSColor.systemRed.cgColor
+    view.layer?.cornerRadius = windowCornerRadius + outlineWidth
+    view.layer?.cornerCurve = .continuous
+    new.contentView = view
+    return new
+}
+
+@MainActor
+private func fadeOut(_ window: NSWindow, over duration: CFTimeInterval) {
     NSAnimationContext.runAnimationGroup { context in
-        context.duration = outlineFade
+        context.duration = duration
         window.animator().alphaValue = 0
     }
 }
