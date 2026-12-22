@@ -33,6 +33,7 @@ quit if the tool launched it.
 | `growleft.sh <window id>` | How a window's right edge behaves while it grows to the left (the hardest slide to keep steady). |
 | `cross.sh [from] [to] [n]` | Traces a window moving to a tile on another screen. |
 | `slots.sh [monitor]` | Minimise and restore, and macOS full screen and back: windows should return to the slot they left. |
+| `restoreorder.sh` | Four windows, three of them minimised and brought back one at a time in several orders: all four should end up where they were every time. Minimises the windows that are open, and puts them back. |
 | `least.sh [monitor] [minw] [minh]` | A window that can't shrink to its tile: it should get the room it needs and its neighbour the rest. |
 | `leastdrag.sh [monitor]` | Beside such a window: the divider should follow a drag and stay where it's left, and dragging the neighbour across it should swap them once. |
 | `leaststale.sh [minw] [minh] [real]` | A window that needed more than its share, and then doesn't: the two should go back to the same size. With `real` it still does, and should keep its room without being seen to change size. |
