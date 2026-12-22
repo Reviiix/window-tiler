@@ -63,21 +63,22 @@ func applyAutolayoutShapes() {
             if windows.count == 2 { arrange(root, windows) }
             continue
         }
-        guard (2...maxWindowsPerScreen).contains(windows.count) else { continue }
         let newcomers = windows.filter { !previous.contains($0.windowId) }
         let ignored = Set(newcomers.map(\.windowId))
+        // Windows coming back (restored from the Dock, their app unhidden) go back to the slots they left. Worked out
+        // for one on its own too, as those still away are then counted with it.
+        let returning = newcomers.filter { returningSlots[$0.windowId] != nil }
+        let orderWithReturned = returning.isEmpty ? nil : putBack(
+            returning, among: slotOrder(root, ignoring: ignored) + newcomers.filter { returningSlots[$0.windowId] == nil },
+            on: workspace,
+        )
+        guard (2...maxWindowsPerScreen).contains(windows.count) else { continue }
         if let arrival = newcomers.first(where: { $0 == globalFocus.windowOrNil }) ?? newcomers.last, !wasJustMinimisedToMakeRoom(arrival) {
             latestArrivals[workspace.name] = (arrival.windowId, CFAbsoluteTimeGetCurrent())
         }
         var order = slotOrder(root, ignoring: ignored)
-        // Windows coming back (restored from the Dock, their app unhidden) go back to the slots they left.
-        // The last to leave goes back first: each slot was counted without the windows that had left before it
-        // (an app's two windows, hidden together, both left slot 0), so undoing them in reverse rebuilds the shape.
-        let returning = newcomers.filter { returningSlots[$0.windowId] != nil }
-            .sorted { (returningSlots[$0.windowId]?.leftAt ?? 0) > (returningSlots[$1.windowId]?.leftAt ?? 0) }
-        if !returning.isEmpty {
-            order += newcomers.filter { returningSlots[$0.windowId] == nil }
-            for window in returning { order.insert(window, at: min(returningSlots[window.windowId]?.slot ?? 0, order.count)) }
+        if let orderWithReturned {
+            order = orderWithReturned
         } else if newcomers.count == 1 && windows.count == 4 {
             // The fourth window goes under whichever window has a column to itself, so the two already stacked stay
             // where they are: [a | b/c] -> [a/new | b/c], and the mirrored [a/b | c] -> [a/b | c/new].
@@ -224,6 +225,44 @@ func columnsThatFit(_ columns: [[Int]], widths: [CGFloat], room: CGFloat, keepin
 @MainActor private var savedSlots: [OpaqueWindowId: (workspace: String, slot: Int, leftAt: Int)] = [:]
 @MainActor private var returningSlots: [OpaqueWindowId: (slot: Int, leftAt: Int)] = [:]
 @MainActor private var leavingCount = 0
+
+/// `returning` put back among the windows `present` on their screen, in the order they were in before any left. The
+/// ones still away keep their places in that order: their slots are counted again with the returned ones there.
+@MainActor
+private func putBack(_ returning: [Window], among present: [Window], on workspace: Workspace) -> [Window] {
+    var left: [OpaqueWindowId: LeftSlot] = [:]
+    for (id, saved) in savedSlots where saved.workspace == workspace.name { left[id] = LeftSlot(slot: saved.slot, leftAt: saved.leftAt) }
+    for window in returning {
+        if let saved = returningSlots[window.windowId] { left[window.windowId] = LeftSlot(slot: saved.slot, leftAt: saved.leftAt) }
+    }
+    let result = orderAfterReturn(present: present.map(\.windowId), left: left, returning: Set(returning.map(\.windowId)))
+    for (id, slot) in result.stillAway { savedSlots[id]?.slot = slot }
+    let windows = Dictionary((present + returning).map { ($0.windowId, $0) }, uniquingKeysWith: { first, _ in first })
+    return result.order.compactMap { windows[$0] }
+}
+
+/// The slot a window left, counted without the windows that had left before it, and a count that says when it left.
+struct LeftSlot: Equatable {
+    var slot: Int
+    var leftAt: Int
+}
+
+/// The order of the windows on a screen once `returning` have come back, and new slots for the ones still away.
+/// Each slot in `left` was counted without the windows that had left earlier (an app's two windows, hidden together,
+/// both left slot 0), so the full order is rebuilt by undoing every departure, the last first. Undoing only those of
+/// the windows that were back put them in each other's places, unless they came back in just that order.
+func orderAfterReturn<Id: Hashable>(present: [Id], left: [Id: LeftSlot], returning: Set<Id>) -> (order: [Id], stillAway: [Id: Int]) {
+    let away = left.filter { !present.contains($0.key) }.sorted { $0.value.leftAt < $1.value.leftAt }
+    var order = present
+    for (id, saved) in away.reversed() { order.insert(id, at: min(saved.slot, order.count)) }
+    var stillAway: [Id: Int] = [:]
+    for (id, _) in away where !returning.contains(id) {
+        guard let slot = order.firstIndex(of: id) else { continue }
+        stillAway[id] = slot
+        order.remove(at: slot)
+    }
+    return (order, stillAway)
+}
 
 @MainActor
 func autolayoutRememberSlot(of window: Window, on workspace: Workspace) {
