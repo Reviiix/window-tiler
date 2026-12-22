@@ -19,6 +19,8 @@ import Common
 // With no way to fit them all, the one that arrived last fills the screen and the others are minimised
 // (fillWhenNothingFits.swift). Unity editors aren't stacked: if two can't be side by side, only the one that arrived
 // last is shown.
+// A window that won't go as small as an even share while another one arrives gets a red outline and is minimised, and
+// the one that arrived gets its room (windowsToGiveWay).
 // Only runs when the window set of a screen changes. A newly arrived window (opened, dropped from another monitor, or
 // moved here) gets the slot that moves the others least: 2 -> right, 3 -> bottom right, 4 -> bottom left.
 // When windows only go away, the layout Window Tiler collapses to is kept, except two windows left
@@ -126,6 +128,15 @@ private func arrangeToFit(_ workspace: Workspace) {
         leaveAlone(arrival, on: workspace)
         return
     }
+    let tooBig = arrival.map { windowsToGiveWay(to: $0, among: windows, room: room) } ?? []
+    if giveWay(tooBig, on: workspace) {
+        if isWaitingForWindowsToGiveWay(workspace) { return }
+        let staying = windows.filter { window in !tooBig.contains { $0 == window } }
+        arrange(root, staying)
+        tiledWindowsByWorkspace[workspace.name] = Set(staying.map(\.windowId))
+        arrangeToFit(workspace) // two tall ones may still have to change places
+        return
+    }
     let sizes = windows.map(\.leastSize)
     if windows.count == 2 {
         let fits = doColumnsFit([[0], [1]], sizes: sizes, room: room)
@@ -158,6 +169,41 @@ private func arrangeToFit(_ workspace: Workspace) {
     logAnimated("\(windows.map(\.windowId)) don't fit in their columns on \(workspace.name) (\(sizes) in \(room)): \(fitting)")
     // (`arrange` puts the window that has a column to itself on the left.)
     arrange(root, fitting.sorted { $0.count < $1.count }.flatMap { $0 }.map { windows[$0] })
+}
+
+/// The windows that are in the way of `arrival`: they won't go as small as an even share of the screen. Leon's rule: a
+/// Unity editor (875 of the laptop's 1480) kept that much when Claude opened, and Claude got what was left.
+/// Not those of its own app (an editor's own panel or a second document would send its main window away), and not if
+/// `arrival` is too wide itself: then it's fitted in or left alone, as above.
+@MainActor
+private func windowsToGiveWay(to arrival: MacWindow, among windows: [Window], room: ColumnRoom) -> [MacWindow] {
+    guard let index = windows.firstIndex(of: arrival) else { return [] }
+    // One only known from the last time its app ran is asked first (MacApp.recheckLeastSize): it would be sent away
+    // for nothing if it had changed, and never be found out.
+    let sizes = windows.map { window in
+        if window == arrival { return window.leastSize }
+        let proven = window.provenLeastSize
+        let isEditor = (window as? MacWindow)?.macApp.rawAppBundleId == unityEditorBundleId
+        return isEditor && proven.width == 0 ? CGSize(width: unityEditorLeastWidth, height: proven.height) : proven
+    }
+    let canGo = windows.map { ($0 as? MacWindow).map { $0.macApp !== arrival.macApp && !$0.isNativeFullscreenInTile } ?? false }
+    return tooBigForAnEvenShare(sizes: sizes, arrival: index, canGo: canGo, room: room).compactMap { windows[$0] as? MacWindow }
+}
+
+/// Which windows (by index in `sizes`, their least sizes) have to go for the rest to have even shares, with the one at
+/// `arrival` staying. Every share is half as wide as the screen. Two windows have its whole height, three have one
+/// share that does, and four none. A few points over is let go, as in doColumnsFit (Fork and Brave need 752 of 736).
+func tooBigForAnEvenShare(sizes: [CGSize], arrival: Int, canGo: [Bool], room: ColumnRoom) -> [Int] {
+    let width = room.width / 2 + 24, height = (room.height - room.gap) / 2 + 24
+    guard sizes[arrival].width <= width else { return [] }
+    var going = sizes.indices.filter { $0 != arrival && canGo[$0] && sizes[$0].width > width }
+    while true {
+        let staying = sizes.indices.filter { !going.contains($0) }
+        let tall = staying.filter { sizes[$0].height > height && sizes[$0].height <= room.height }
+        let sharesForTall = staying.count < 3 ? 2 : staying.count == 3 ? 1 : 0
+        guard tall.count > sharesForTall, let next = tall.last(where: { $0 != arrival && canGo[$0] }) else { return going.sorted() }
+        going.append(next)
+    }
 }
 
 /// What a Unity editor is taken to need until it has shown it: the same in every version seen. Waiting to find out,
@@ -494,6 +540,12 @@ private func moveOverflowingNewWindows() {
                 // the shape is rebuilt around it rather than left with a third column.
                 tiledWindowsByWorkspace[target.name]?.remove(window.windowId)
                 returningSlots[window.windowId] = nil // its slot was on the screen it couldn't go back to
+            } else if let window = window as? MacWindow, !wasJustMinimisedToMakeRoom(window),
+                      case let tooBig = windowsToGiveWay(to: window, among: windows, room: roomForColumns(on: workspace)), !tooBig.isEmpty
+            {
+                // (At once: there's no slot for it to wait in.)
+                _ = giveWay(tooBig, on: workspace, atOnce: true)
+                break
             } else if let window = window as? MacWindow, !wasJustMinimisedToMakeRoom(window), !canFitIn(window, on: workspace) {
                 leaveAlone(window, on: workspace)
                 break

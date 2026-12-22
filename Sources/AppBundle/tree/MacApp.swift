@@ -1134,6 +1134,30 @@ final class WindowLeastSizes: @unchecked Sendable {
         .compactMapValues { $0.count == 2 ? CGSize(width: $0[0], height: $0[1]) : nil }
     /// The bundle ids of the windows that are their app's main one.
     private var mainWindows: [UInt64: String] = [:]
+    /// Which ways a window's limit is only what its app's window had last time: it hasn't refused anything itself yet.
+    private var unproven: [UInt64: (width: Bool, height: Bool)] = [:]
+
+    /// The limits the window has shown itself (zero: none that way).
+    func getProven(pid: pid_t, id: UInt32) -> CGSize {
+        lock.withLock {
+            let size = sizes[Self.key(pid, id)] ?? .zero, open = unproven[Self.key(pid, id)] ?? (false, false)
+            return CGSize(width: open.width ? 0 : size.width, height: open.height ? 0 : size.height)
+        }
+    }
+
+    func isUnproven(pid: pid_t, id: UInt32) -> Bool { lock.withLock { unproven[Self.key(pid, id)] != nil } }
+
+    /// It has refused to go smaller that way. True if that's news.
+    func prove(pid: pid_t, id: UInt32, width: Bool, height: Bool) -> Bool {
+        lock.withLock { proveLocked(Self.key(pid, id), width: width, height: height) }
+    }
+
+    private func proveLocked(_ key: UInt64, width: Bool, height: Bool) -> Bool {
+        guard let old = unproven[key] else { return false }
+        let new = (width: old.width && !width, height: old.height && !height)
+        unproven[key] = new.width || new.height ? new : nil
+        return new != old
+    }
 
     /// From MacWindow.getOrRegister: the first of an app's windows to be tiled is taken for its main one. Later ones (a
     /// call, a second document) can be smaller, and find out for themselves.
@@ -1145,6 +1169,7 @@ final class WindowLeastSizes: @unchecked Sendable {
                 rememberForApp(key, own)
             } else if let known = appSizes[appId] {
                 sizes[key] = known
+                unproven[key] = (known.width > 0, known.height > 0)
                 logAnimated("least-size known for window=\(id) of \(appId): \(known)")
             }
         }
@@ -1166,9 +1191,10 @@ final class WindowLeastSizes: @unchecked Sendable {
             let old = sizes[Self.key(pid, id)] ?? .zero
             let new = CGSize(width: width > 0 ? width : old.width, height: height > 0 ? height : old.height)
             sizes[Self.key(pid, id)] = new
+            let isProofNew = proveLocked(Self.key(pid, id), width: width > 0, height: height > 0)
             rememberForApp(Self.key(pid, id), new)
             logAnimated("least-size note window=\(id) pid=\(pid) \(old) -> \(new)")
-            return abs(new.width - old.width) > 1 || abs(new.height - old.height) > 1
+            return isProofNew || abs(new.width - old.width) > 1 || abs(new.height - old.height) > 1
         }
     }
 
@@ -1178,6 +1204,7 @@ final class WindowLeastSizes: @unchecked Sendable {
             guard let old = sizes[Self.key(pid, id)] else { return }
             let new = CGSize(width: width ? 0 : old.width, height: height ? 0 : old.height)
             sizes[Self.key(pid, id)] = new == .zero ? nil : new
+            _ = proveLocked(Self.key(pid, id), width: width, height: height) // nothing left to prove that way
             rememberForApp(Self.key(pid, id), new == .zero ? nil : new)
             logAnimated("least-size drop window=\(id) pid=\(pid) \(old) -> \(new)")
         }
@@ -1189,6 +1216,7 @@ final class WindowLeastSizes: @unchecked Sendable {
             if andForApp { rememberForApp(Self.key(pid, id), nil) }
             mainWindows[Self.key(pid, id)] = nil
             sizes[Self.key(pid, id)] = nil
+            unproven[Self.key(pid, id)] = nil
             proportions[Self.key(pid, id)] = nil
         }
     }
@@ -1200,6 +1228,7 @@ final class WindowLeastSizes: @unchecked Sendable {
                   shown.width >= size.width - 1, shown.height >= size.height - 1
             else { return }
             sizes[Self.key(pid, new)] = size
+            unproven[Self.key(pid, new)] = unproven[Self.key(pid, old)]
             mainWindows[Self.key(pid, new)] = mainWindows[Self.key(pid, old)]
             logAnimated("least-size inherit window=\(new) from=\(old) \(size)")
         }
@@ -1893,7 +1922,12 @@ final class FrameAnimator {
                         }
                     }
                 }
-                if delays.count == 1 { self.recheckLeastSize(window, id: id, delays: [1]) }
+                if delays.count == 1 {
+                    self.recheckLeastSize(window, id: id, delays: [1])
+                } else if WindowLeastSizes.shared.isUnproven(pid: self.pid, id: id) {
+                    // Whether it gives way to a window that has just arrived waits for this (autolayoutShapes.swift).
+                    self.recheckLeastSize(window, id: id, delays: [0.2])
+                }
                 // Fine for now, but some apps misplace the frame late: the later checks still run (a read is cheap).
                 goesOn = true
                 return
@@ -2022,6 +2056,10 @@ final class FrameAnimator {
                 guard let self, self.leastSizeRechecks[id] == run else { return }
                 guard let after = getAxRect(window: window) else { return self.recheckLeastSize(window, id: id, delays: Array(delays.dropFirst())) }
                 let isWidthWrong = isHeldWide && after.width < least.width - 1, isHeightWrong = isHeldTall && after.height < least.height - 1
+                if WindowLeastSizes.shared.prove(pid: self.pid, id: id, width: isHeldWide && !isWidthWrong, height: isHeldTall && !isHeightWrong) {
+                    logAnimated("least-size proven window=\(id) \(after)")
+                    Task { @MainActor in scheduleCancellableCompleteRefreshSession(.ax("windowLeastSize")) }
+                }
                 guard isWidthWrong || isHeightWrong else { return self.recheckLeastSize(window, id: id, delays: Array(delays.dropFirst())) }
                 // One that shrinks when asked for less, but not to its share, would be noted and dropped for ever.
                 let now = CFAbsoluteTimeGetCurrent()
