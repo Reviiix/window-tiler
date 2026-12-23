@@ -486,25 +486,14 @@ private func moveOpeningWindowsToEmptiestScreen() {
         let windows = workspace.rootTilingContainer.allInhabitedLeafWindowsRecursive
         for window in windows {
             guard let isNew = openingWindows[window.windowId] else { continue }
-            func others(_ screen: Workspace) -> Int {
-                screen.rootTilingContainer.allInhabitedLeafWindowsRecursive.count { $0 != window }
-            }
-            let countHere = others(workspace)
-            let target: Workspace
-            if let dock, others(dock) < maxWindowsPerScreen {
-                if dock == workspace { continue }
-                target = dock
-            } else if let emptiest = screens.filter({ $0 != workspace && others($0) < maxWindowsPerScreen }).min(by: { others($0) < others($1) }),
-                      others(emptiest) < countHere
-            {
-                target = emptiest
-            } else {
+            let countHere = tiledWindows(on: workspace, besides: window)
+            guard let target = screenForOpeningWindow(window, on: workspace) else {
                 if let dock, dock != workspace {
                     logAnimated("window=\(window.windowId) \(isNew ? "opened" : "restored") on \(workspace.name) (\(countHere) others); the Dock's screen \(dock.name) is full; stays")
                 }
                 continue
             }
-            logAnimated("window=\(window.windowId) \(isNew ? "opened" : "restored") on \(workspace.name) (\(countHere) others); moving it to \(target.name) (\(others(target)))\(target == dock ? ", the Dock's screen" : "")")
+            logAnimated("window=\(window.windowId) \(isNew ? "opened" : "restored") on \(workspace.name) (\(countHere) others); moving it to \(target.name) (\(tiledWindows(on: target, besides: window)))\(target == dock ? ", the Dock's screen" : "")")
             let wasFocused = window == globalFocus.windowOrNil
             window.bind(to: target.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
             tiledWindowsByWorkspace[target.name]?.remove(window.windowId) // a newcomer there, so the shape takes it in
@@ -512,6 +501,21 @@ private func moveOpeningWindowsToEmptiestScreen() {
             if wasFocused { _ = window.focusWindow() }
         }
     }
+}
+
+@MainActor
+private func tiledWindows(on screen: Workspace, besides window: Window) -> Int {
+    screen.rootTilingContainer.allInhabitedLeafWindowsRecursive.count { $0 != window }
+}
+
+/// The screen a window that opens (or is restored) on `workspace` goes to, by the rule above. Nil if it stays.
+@MainActor
+func screenForOpeningWindow(_ window: Window, on workspace: Workspace) -> Workspace? {
+    let screens = Workspace.all.filter { $0.isVisible && tiledWindowsByWorkspace[$0.name] != nil }
+    func others(_ screen: Workspace) -> Int { tiledWindows(on: screen, besides: window) }
+    if let dock = dockScreen(among: screens), others(dock) < maxWindowsPerScreen { return dock == workspace ? nil : dock }
+    let emptiest = screens.filter { $0 != workspace && others($0) < maxWindowsPerScreen }.min { others($0) < others($1) }
+    return emptiest.flatMap { others($0) < others(workspace) ? $0 : nil }
 }
 
 /// The visible screen the Dock is on (MonitorInfo.hasDock). With none (the Dock out of sight for a macOS full screen

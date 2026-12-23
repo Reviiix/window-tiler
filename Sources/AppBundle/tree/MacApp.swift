@@ -428,6 +428,15 @@ final class MacApp: AbstractApp {
         }
     }
 
+    /// Frame animation patch: where a minimised window will come back (minimisedWindowPlacing.swift).
+    func setFrameWhileMinimised(_ windowId: OpaqueWindowId, _ rect: Rect) {
+        _ = withWindowAsync(windowId, .nonCancellable) { [axApp] window, job in
+            // Not one that's been restored since: that's laid out as usual.
+            guard window.getIndividual(Ax.minimizedAttr).valueOrNil == true else { return }
+            try disableAnimations(app: axApp.threadGuarded, job) { try setFrame(window, rect.topLeftCorner, rect.size, job) }
+        }
+    }
+
     /// Frame animation patch: false for one macOS won't minimise (a modal dialog). Nil if the app doesn't answer.
     func canBeMinimised(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> Bool? {
         try await withWindow(windowId, cm) { window, job in

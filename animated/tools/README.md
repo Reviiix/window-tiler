@@ -60,7 +60,7 @@ quit if the tool launched it.
 | `hubaftereditor.sh [shown]` | A stand-in Unity Hub, hidden, and a stand-in editor that quits by itself (not its red button): the Hub should be quit after it. With `shown`, the Hub has a window showing and should be left running. |
 | `dockscreen.sh [from]` | Opens test windows with focus on another screen: each should open on the Dock's screen, a second one of the same app too, one minimised on another screen when it's restored, and ones too wide for a share of it. |
 | `minbadge.sh` | A test app's window shown, minimised and restored: its Dock icon should have a screen number badge, then none, then one again. |
-| `unminhome.sh [rounds]` | A window on another screen minimised and restored, with a second window opening as it comes back, several times: it should come back on the Dock's screen every time. |
+| `unminhome.sh [rounds]` | A window on another screen minimised and restored, with a second window opening as it comes back, several times: it should come back on the Dock's screen every time, without being seen on the other screen first. |
 | `unminrestart.sh` | A window on another screen minimised, Window Tiler restarted, then the window restored: it should come back on the Dock's screen. |
 | `newwindow.sh [n]` | Opens test windows one at a time and prints where each was drawn as it opened: it should be in sight where its app put it for a frame or two at most, then grow into its tile. |
 | `dropwide.sh` | A window too wide for its share, moved off the Dock's screen, then dragged back onto it and dropped: it should stay where it was dropped. |
