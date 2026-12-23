@@ -1908,6 +1908,11 @@ final class FrameAnimator {
                             }
                         }
                         self.jump(window, target, id: id)
+                        // Smaller when asked, and back to what it was in its tile: its size snaps to a grid (Terminal),
+                        // and it isn't made to flinch again in every other tile.
+                        if shrinksFirst, !didNothing, let back = getAxRect(window: window), back.hasSize(of: actual) {
+                            self.windowsShrinkingFirstDidNothingFor.insert(id)
+                        }
                         if didNothing {
                             self.windowsShrinkingFirstDidNothingFor.insert(id)
                             // Asked for a clearly smaller size and didn't budge: that's as small as its app lets it go
