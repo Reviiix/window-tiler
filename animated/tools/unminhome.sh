@@ -18,8 +18,9 @@ for i in $(seq ${1:-6}); do
     echo "min $w" >> $A/c; sleep 2.5
     ./bin/trackall 3000 4 > $A/trace & sleep 0.3
     echo "unmin $w" >> $A/c; echo open >> $A/c; wait %+ 2>/dev/null; sleep 0.3
+    # (By its corner: behind the picture shown while it's resized, it's in the Dock's screen's bottom right corner.)
     stray=$(awk -v w=$w -v a=$dockMinX -v b=$dockMaxX -v c=$dockMinY -v d=$dockMaxY \
-        '$2==w {x=$4+$6/2; y=$5+$7/2; if (!(x>=a && x<b && y>=c && y<d)) n++} END {print n+0}' $A/trace)
+        '$2==w {x=$4; y=$5; if (!(x>=a && x<b && y>=c && y<d)) n++} END {print n+0}' $A/trace)
     strays=$((strays + (stray > 0)))
     r=$(where $w); [[ $r == dock ]] && pass=$((pass+1)) || fail=$((fail+1)); echo "round $i: $r, seen elsewhere in $stray samples; first at $(awk -v w=$w '$2==w {print $4","$5" "$6"x"$7; exit}' $A/trace)"
     x=$(grep '^open' $A/l | tail -1 | awk '{print $2}'); echo "close $x" >> $A/c; sleep 1.5

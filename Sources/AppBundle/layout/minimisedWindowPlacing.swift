@@ -18,10 +18,12 @@ func placeMinimisedWindows() {
     placedWhileMinimised = placedWhileMinimised.filter { id, _ in minimised.contains { $0.windowId == id } }
     for window in minimised {
         // Only one that was tiled: a dialog comes back beside the window it belongs to.
-        guard case .macos(.tilingContainer) = window.layoutReason, let home = autolayoutHome(of: window),
+        guard case .macos(.tilingContainer) = window.layoutReason,
               let nativeId = window.macApp.nativeWindowId(of: window.windowId), let frame = windowServerRect(nativeId)
         else { continue }
         let id = window.windowId
+        // (The screen it left can be unknown: it was unplugged, say. Then it's the one the window is on now.)
+        let home = autolayoutHome(of: window) ?? frame.center.monitorApproximation.visibleWorkspace
         let target = screenForOpeningWindow(window, on: home) ?? home
         let monitor = target.workspaceMonitorInfo
         // One that's on the right screen already comes back as it was, unless it was put there.
