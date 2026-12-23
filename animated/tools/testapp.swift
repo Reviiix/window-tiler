@@ -1,6 +1,6 @@
 // testapp <cmdfile> <logfile>: a test app whose windows can be made awkward in the ways real apps are. It is driven by
 // lines appended to cmdfile and reports to logfile. Copy the binary under other names to get several "apps".
-//   open [w=640 h=420 minw= minh= maxw= maxh= incw= inch= slow=<ms> late=<ms> tabs=1 like=<cgId> hideonclose=1]
+//   open [w=640 h=420 minw= minh= maxw= maxh= incw= inch= slow=<ms> late=<ms> tabs=1 like=<cgId> hideonclose=1 missmin=<n>]
 //                      -> logs "open <cgWindowId>". inc*: the size snaps to a grid (Terminal). slow: each resize takes
 //                         that long to draw (a heavy app). late: a frame set from outside is only applied
 //                         that much later (an app that's slow to get to its messages). tabs: joins the app's tab group.
@@ -8,6 +8,7 @@
 //                         hideonclose: the red button only hides the window, as Slack's does; 2: hides the whole app,
 //                         as Unity Hub's does; 3: and the app is brought forward again 50 ms later, showing it
 //                         (a press that started bringing it forward and finished late).
+//                         missmin: takes no notice of the first n times it's asked to minimise (a busy Unity editor).
 //   close|min|unmin|fs|front <cgId>      close, minimise, un-minimise, toggle native full screen, bring to front
 //   tab <cgId>                           open a new window as a tab of that one -> logs "open <newId>"
 //   bubble <cgId> [count=5] [ms=500]     a link-preview bubble like a browser's (a 242x22 borderless window that says it's
@@ -44,6 +45,12 @@ final class LateWindow: NSWindow {
     // The red button only hides the window, as Electron apps (Slack) and Fork do.
     var hidesOnClose = false
     var hidesAppOnClose = false, comesBackOnClose = false
+    // How many times being asked to minimise is missed, as by a busy Unity editor.
+    var missedMinimises = 0
+    override func miniaturize(_ sender: Any?) {
+        if missedMinimises > 0 { missedMinimises -= 1; return }
+        super.miniaturize(sender)
+    }
     // The red button calls close() straight away (not performClose), so that's where it's caught.
     override func close() {
         if hidesAppOnClose {
@@ -96,6 +103,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
         w.isReleasedWhenClosed = false; w.title = "\(ProcessInfo.processInfo.processName) \(n)"; w.backgroundColor = colors[n % colors.count]
         w.lateMs = o["late"] ?? 0
         w.hidesOnClose = o["hideonclose"] == 1
+        w.missedMinimises = o["missmin"] ?? 0
         w.hidesAppOnClose = (o["hideonclose"] ?? 0) >= 2
         w.comesBackOnClose = o["hideonclose"] == 3
         w.tabbingMode = o["tabs"] == 1 ? .preferred : .disallowed

@@ -101,6 +101,16 @@ struct WideWindowsTest {
         #expect(going(CGSize(width: 0, height: 988), claude, claude, claude, arrival: 3) == [])
     }
 
+    @Test func testAFifthWindowTooBigForAQuarterOfTheScreen() {
+        #expect(needsMoreThanAQuarter(unity, room: room))
+        #expect(needsMoreThanAQuarter(whatsApp, room: room))
+        #expect(!needsMoreThanAQuarter(claude, room: room))
+        #expect(!needsMoreThanAQuarter(.zero, room: room))
+        #expect(!needsMoreThanAQuarter(CGSize(width: 752, height: 375), room: room)) // only a few points over
+        #expect(!needsMoreThanAQuarter(CGSize(width: 0, height: 988), room: room)) // from a taller screen
+        #expect(!needsMoreThanAQuarter(unity, room: ColumnRoom(width: 1904, height: 1000, gap: 8)))
+    }
+
     @Test func testAWindowBiggerThanItsTileStaysOnScreen() {
         let screen = Rect(topLeftX: 8, topLeftY: 36, width: 1480, height: 856)
         let right = Rect(topLeftX: 752, topLeftY: 468, width: 736, height: 424).grown(to: CGSize(width: 875, height: 0), on: screen)

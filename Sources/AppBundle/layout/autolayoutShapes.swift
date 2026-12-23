@@ -11,7 +11,8 @@ import Common
 // stays there. A window dropped on a screen by the mouse (a tab torn
 // off) stays where it was dropped.
 // A fifth window arriving on a screen moves to the visible screen with the fewest windows, if one has fewer than 4;
-// when every screen is full it floats instead.
+// when every screen is full it floats instead, until there's a slot for it. One that needs more than an even share
+// doesn't float: it fills the screen, as below.
 // A window that needs more than its share (a Unity editor won't go narrower than 875, more than half the laptop) takes
 // what it needs and its neighbours get narrower (TilingContainer.fittedSizes); it isn't sent to another screen. Windows
 // too wide to be side by side share a column instead, and two on their own are stacked; one too tall to be stacked
@@ -45,6 +46,7 @@ func applyAutolayoutShapes() {
     for workspace in Workspace.all { workspace.normalizeContainers() }
     gatherStrandedWindows()
     moveOpeningWindowsToEmptiestScreen()
+    let wereFloating = tileFloatedWindowsWithRoom()
     moveOverflowingNewWindows()
     for workspace in Workspace.all where workspace.isVisible {
         let root = workspace.rootTilingContainer
@@ -76,7 +78,9 @@ func applyAutolayoutShapes() {
             on: workspace,
         )
         guard (2...maxWindowsPerScreen).contains(windows.count) else { continue }
-        if let arrival = newcomers.first(where: { $0 == globalFocus.windowOrNil }) ?? newcomers.last, !wasJustMinimisedToMakeRoom(arrival) {
+        // (One that was floating for want of a slot hasn't just arrived: nothing gives way to it.)
+        let arrivals = newcomers.filter { !wereFloating.contains($0.windowId) }
+        if let arrival = arrivals.first(where: { $0 == globalFocus.windowOrNil }) ?? arrivals.last, !wasJustMinimisedToMakeRoom(arrival) {
             latestArrivals[workspace.name] = (arrival.windowId, CFAbsoluteTimeGetCurrent())
         }
         var order = slotOrder(root, ignoring: ignored)
@@ -546,15 +550,56 @@ private func moveOverflowingNewWindows() {
                 // (At once: there's no slot for it to wait in.)
                 _ = giveWay(tooBig, on: workspace, atOnce: true)
                 break
-            } else if let window = window as? MacWindow, !wasJustMinimisedToMakeRoom(window), !canFitIn(window, on: workspace) {
+            } else if let window = window as? MacWindow, !wasJustMinimisedToMakeRoom(window),
+                      needsMoreThanAnEvenShare(window, on: workspace) || !canFitIn(window, on: workspace)
+            {
                 leaveAlone(window, on: workspace)
                 break
             } else {
+                logAnimated("window=\(window.windowId): no slot for it on any screen; it floats on \(workspace.name)")
                 _ = window.bindAsFloatingWindow(to: workspace)
+                floatingForWantOfASlot.insert(window.windowId)
             }
             if wasFocused { _ = window.focusWindow() }
         }
     }
+}
+
+/// Windows that float only because every screen was full when they arrived.
+@MainActor private var floatingForWantOfASlot: Set<OpaqueWindowId> = []
+
+/// Puts those in the tiles once their screen has a slot free. They used to float over the others for good, after being
+/// minimised and restored too. Returns the ones it has put back.
+@MainActor
+private func tileFloatedWindowsWithRoom() -> Set<OpaqueWindowId> {
+    guard !floatingForWantOfASlot.isEmpty, !isLeftMouseButtonDown else { return [] }
+    floatingForWantOfASlot.formIntersection(MacWindow.allWindows.map(\.windowId))
+    var tiled: Set<OpaqueWindowId> = []
+    for workspace in Workspace.all where workspace.isVisible {
+        let root = workspace.rootTilingContainer
+        for window in workspace.floatingWindows where floatingForWantOfASlot.contains(window.windowId) {
+            guard root.allInhabitedLeafWindowsRecursive.count < maxWindowsPerScreen else { break }
+            logAnimated("window=\(window.windowId): a slot has come free on \(workspace.name); it's tiled")
+            window.bind(to: root, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+            floatingForWantOfASlot.remove(window.windowId)
+            tiled.insert(window.windowId)
+        }
+    }
+    return tiled
+}
+
+/// Whether `window` is known not to go as small as half the screen's width, or height: a quarter of the screen, which
+/// is all there'd be for it among four, is no use to it.
+@MainActor
+private func needsMoreThanAnEvenShare(_ window: MacWindow, on workspace: Workspace) -> Bool {
+    var least = window.leastSize
+    if window.macApp.rawAppBundleId == unityEditorBundleId { least.width = max(least.width, unityEditorLeastWidth) }
+    return needsMoreThanAQuarter(least, room: roomForColumns(on: workspace))
+}
+
+/// (A few points over is let go, and a height that's more than the whole screen isn't counted, as in doColumnsFit.)
+func needsMoreThanAQuarter(_ least: CGSize, room: ColumnRoom) -> Bool {
+    least.width > room.width / 2 + 24 || least.height > (room.height - room.gap) / 2 + 24 && least.height <= room.height
 }
 
 /// Whether `window` could share the screen with the others on it if there were slots enough: only the windows known to
