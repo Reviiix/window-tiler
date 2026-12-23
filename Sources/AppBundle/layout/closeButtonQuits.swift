@@ -8,7 +8,7 @@ import os
 // that leaves its app with no window at all (none showing, minimised or in full screen), or that hides the whole app
 // (as Unity Hub's does), now quits the app, as if Quit had been chosen: it can still ask about unsaved work. So does a
 // click on the close button of a browser window's only tab (Brave, Chrome), which closes the window too, and ⌘W on
-// it. A window that doesn't close (a "save changes?" sheet) quits nothing. Finder is left running, Unity Hub too
+// any app's last window. When a browser's web app quits (YouTube), a browser left with no window goes too. A window that doesn't close (a "save changes?" sheet) quits nothing. Finder is left running, Unity Hub too
 // while a Unity editor is open (quitting the Hub closes them), a browser while one of its installed web apps is
 // (quitting Brave closes its YouTube Music), and with Window Tiler disabled the red button is macOS's alone.
 
@@ -31,6 +31,13 @@ func mousePressCount() -> Int { pressCount.withLock { $0 } }
 /// When each app last hid itself (NSWorkspace's notice, by pid). The main thread can be held up for a second by a busy
 /// app, and an app can hide and be shown again in that time: by the time it's looked at, it has never been hidden.
 @MainActor private var hiddenAt: [pid_t: ContinuousClock.Instant] = [:]
+
+/// When ⌘H was last pressed: the app that hides then was hidden by hand, and isn't done with. (⌘W closing one tab of
+/// several, then ⌘H, quit the app.)
+@MainActor private var commandHPressedAt: ContinuousClock.Instant? = nil
+
+@MainActor
+func noteCommandH() { commandHPressedAt = .now }
 
 /// From GlobalObserver, as an app hides.
 @MainActor
@@ -170,6 +177,7 @@ private func quitAppOnceItsWindowHasGone(_ pressed: PressedCloseButton, cause: S
         // Unity Hub while an editor runs: quitting the Hub closes the editors it opened.
         let hidItself = nsApp.isHidden || hiddenAt[app.pid].map { $0 >= pressed.pressedAt } == true
         if hidItself {
+            if commandHPressedAt.map({ $0 >= pressed.pressedAt }) == true { return }
             if nsApp.bundleIdentifier == "com.unity3d.unityhub",
                !NSRunningApplication.runningApplications(withBundleIdentifier: unityEditorBundleId).isEmpty
             {
@@ -252,10 +260,61 @@ private func runningWebApps(of browser: NSRunningApplication, pid: pid_t) -> [St
     return NSWorkspace.shared.runningApplications.filter { webApp in
         guard !webApp.isTerminated, webApp.bundleIdentifier?.hasPrefix(browserId + ".app.") == true else { return false }
         // "<data folder>/<profile>/Web Applications/_crx_<id>"
-        guard let webAppDataDir = webApp.bundleURL.flatMap({ Bundle(url: $0)?.object(forInfoDictionaryKey: "CrAppModeUserDataDir") as? String })
-        else { return true }
-        return URL(fileURLWithPath: webAppDataDir).standardizedFileURL.path.hasPrefix(dataDir + "/")
+        return webAppDataDir(webApp.bundleURL).map { $0.hasPrefix(dataDir + "/") } ?? true
     }.map { $0.localizedName ?? $0.bundleIdentifier ?? "?" }
+}
+
+private func webAppDataDir(_ webApp: URL?) -> String? {
+    (webApp.flatMap { Bundle(url: $0)?.object(forInfoDictionaryKey: "CrAppModeUserDataDir") as? String })
+        .map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+}
+
+/// From GlobalObserver, as an app quits. A web app (YouTube) opened on its own starts its browser in the background,
+/// with no window and no icon, and that stays when the web app quits. macOS counts the browser as the web app's child,
+/// and keeps the web app listed as running, with its Dock icon, for as long as the browser runs. So a browser left with
+/// no window and no other web app open is quit as well, and so is one whose own last window was closed while the web
+/// app was still open.
+@MainActor
+func quitBrowserLeftByWebApp(bundleId: String?, bundleUrl: URL?) {
+    guard isAutolayoutOn, TrayMenuModel.shared.isEnabled,
+          let bundleId, let browserId = browserId(ofWebApp: bundleId)
+    else { return }
+    let webAppDataDir = webAppDataDir(bundleUrl)
+    Task.startUnstructured { @MainActor in
+        // Looked at twice: it can be busy closing the web app's window. Not at once: a web app that restarts itself is back
+        // by then.
+        for wait in [1000, 3000] {
+            try await Task.sleep(for: .milliseconds(wait))
+            for browser in NSRunningApplication.runningApplications(withBundleIdentifier: browserId) where !browser.isTerminated {
+                let pid = browser.processIdentifier
+                guard let defaultDataDir = chromiumDefaultDataDir(of: browser) else { continue }
+                let dataDir = URL(fileURLWithPath: userDataDir(of: pid) ?? defaultDataDir).standardizedFileURL.path
+                guard webAppDataDir?.hasPrefix(dataDir + "/") != false, runningWebApps(of: browser, pid: pid).isEmpty else { continue }
+                let isInBackground = browser.activationPolicy == .prohibited
+                guard await Task.detached(operation: { hasNoWindow(pid, ifNoAnswer: isInBackground) }).value else { continue }
+                logAnimated("\(bundleId) quit and left \(browser.localizedName ?? browserId) pid=\(pid) running with no window; quitting it")
+                browser.terminate()
+            }
+        }
+    }
+}
+
+/// The id of the Brave or Chrome (or copy of one) that a web app was installed from, by the web app's own id. nil for
+/// any other app.
+func browserId(ofWebApp bundleId: String) -> String? {
+    guard let dot = bundleId.range(of: ".app."), case let browserId = String(bundleId[..<dot.lowerBound]),
+          KnownBundleId(chromiumId: browserId) != nil
+    else { return nil }
+    return browserId
+}
+
+/// Whether the app `pid` has no window at all, minimised ones included.
+private func hasNoWindow(_ pid: pid_t, ifNoAnswer: Bool) -> Bool {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.5)
+    var value: CFTypeRef?
+    guard unsafe AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success else { return ifNoAnswer }
+    return (value as? [AXUIElement])?.isEmpty ?? ifNoAnswer
 }
 
 /// From GlobalObserver, as an app quits. However the last Unity editor goes (its red button, ⌘Q, a crash), a Unity Hub
@@ -334,32 +393,28 @@ private func tabCount(in tabStrip: AXUIElement) -> Int {
     axChildren(tabStrip).count { axString($0, kAXSubroleAttribute) == "AXTabButton" }
 }
 
-// ---------- ⌘W on a browser window's only tab ----------
+// ---------- ⌘W on an app's last window ----------
 
-/// Whether ⌘W in `app` closes a tab, and with it a window that had only that tab: Brave and Chrome.
-func isQuitByCommandW(_ app: NSRunningApplication) -> Bool {
-    isChromiumBrowser(app)
-}
-
-/// Starts looking, the moment ⌘W arrives, for the front window of the browser `bundleId` while it's still there. nil
-/// if that window has more than one tab: ⌘W closes only one of them.
-func startCommandWLookup(bundleId: String) -> Task<PressedCloseButton?, Never> {
-    Task.detached {
+/// Starts looking, the moment ⌘W arrives, for the front window of `app` while it's still there. nil if it's a browser
+/// window with more than one tab: ⌘W closes only one of them. (In another app with tabs, the window is seen to stay.)
+func startCommandWLookup(in app: NSRunningApplication) -> Task<PressedCloseButton?, Never> {
+    let frontPid = app.processIdentifier, bundleId = app.bundleIdentifier, isBrowser = isChromiumBrowser(app)
+    return Task.detached {
         let windows = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
         guard let window = windows.first(where: { info in
-            (info[kCGWindowLayer as String] as? Int) == 0 &&
-                (info[kCGWindowOwnerPID as String] as? Int).flatMap({ NSRunningApplication(processIdentifier: pid_t($0))?.bundleIdentifier }) == bundleId
+            guard (info[kCGWindowLayer as String] as? Int) == 0, let pid = (info[kCGWindowOwnerPID as String] as? Int).map({ pid_t($0) }) else { return false }
+            return pid == frontPid || bundleId != nil && NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == bundleId
         }),
             let pid = (window[kCGWindowOwnerPID as String] as? Int).map({ pid_t($0) }),
             let windowId = (window[kCGWindowNumber as String] as? Int).map({ UInt32($0) })
         else { return nil }
-        if let tabs = tabCountOfFocusedWindow(of: pid), tabs > 1 { return nil }
+        if isBrowser, let tabs = tabCountOfFocusedWindow(of: pid), tabs > 1 { return nil }
         return PressedCloseButton(pid: pid, windowId: windowId)
     }
 }
 
 @MainActor
-func quitBrowserIfCommandWClosedItsLastWindow(_ lookup: Task<PressedCloseButton?, Never>) {
+func quitAppIfCommandWClosedItsLastWindow(_ lookup: Task<PressedCloseButton?, Never>) {
     guard isAutolayoutOn, TrayMenuModel.shared.isEnabled else { return }
     Task.startUnstructured { @MainActor in
         guard let pressed = await lookup.value else { return }

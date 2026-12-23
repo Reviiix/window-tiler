@@ -82,6 +82,10 @@ final class Delegate: NSObject, NSApplicationDelegate {
     func applicationDidHide(_ notification: Notification) { log("hidden") }
     func applicationDidUnhide(_ notification: Notification) { log("shown") }
     func applicationDidFinishLaunching(_ note: Notification) {
+        // ⌘W closes the front window, as in any app with a File menu.
+        let menu = NSMenu(), item = NSMenuItem(), file = NSMenu(title: "File")
+        file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        item.submenu = file; menu.addItem(item); NSApp.mainMenu = menu
         Timer.scheduledTimer(withTimeInterval: 0.01, repeats: true) { [weak self] _ in self?.poll() }
         log("ready \(ProcessInfo.processInfo.processIdentifier)")
     }
