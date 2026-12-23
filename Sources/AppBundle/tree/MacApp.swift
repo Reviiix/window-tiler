@@ -428,6 +428,15 @@ final class MacApp: AbstractApp {
         }
     }
 
+    /// Frame animation patch: false for one macOS won't minimise (a modal dialog). Nil if the app doesn't answer.
+    func canBeMinimised(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> Bool? {
+        try await withWindow(windowId, cm) { window, job in
+            var canBe: DarwinBoolean = false
+            let answer = unsafe AXUIElementIsAttributeSettable(window, kAXMinimizedAttribute as CFString, &canBe)
+            return answer == .success ? canBe.boolValue : nil
+        }
+    }
+
     @MainActor func getWindowLevel(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> MacOsWindowLevel? {
         guard let nativeWindowId = nativeWindowId(of: windowId) else { return nil }
         return try await AppBundle::getWindowLevel(forNativeId: nativeWindowId, cm)

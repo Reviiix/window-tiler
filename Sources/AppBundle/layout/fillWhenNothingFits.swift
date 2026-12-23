@@ -43,6 +43,15 @@ private func minimiseToMakeRoom(_ window: MacWindow) {
                 return
             }
             if mousePressCount() != made.pressNumber, window.macApp.nsApp.isActive { break }
+            // A modal dialog (Unity's about its licence) never goes, so it's left floating. It hasn't been restored
+            // either, and doesn't count as having arrived (wasJustMinimisedToMakeRoom).
+            let canGo = try await window.macApp.canBeMinimised(id, .nonCancellable) ?? true
+            guard minimisedToMakeRoom[id]?.at == made.at else { return }
+            if !canGo {
+                minimisedToMakeRoom[id]?.isGone = true
+                scheduleCancellableCompleteRefreshSession(.ax("cannotBeMinimised"))
+                return
+            }
             logAnimated("window=\(id) was to be minimised to make room and is still there; asking again")
             window.setNativeMinimized(true)
         }

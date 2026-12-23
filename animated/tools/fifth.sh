@@ -17,15 +17,16 @@ finish() { for n in 1 2 3 4; do echo quit >> $A/c$n; done; sleep 0.5; pkill -f "
 trap finish EXIT
 for w in $others; do window-tiler macos-native-minimize --window-id $w; done; sleep 1.5
 bundle tedit1 com.unity3d.UnityEditor5.x; bundle tedit2 com.unity3d.UnityEditor5.x; for n in 3 4; do bundle tplain$n local.tplain$n; done
-for n in 1 2 3 4; do a=($A/*$n.app); ($a/Contents/MacOS/${a:t:r} $A/c$n $A/l$n >/dev/null 2>&1 &); done; sleep 1.5
+for n in 1 2 3 4; do a=($A/*$n.app); ($a/Contents/MacOS/${a:t:r} $A/c$n $A/l$n >/dev/null 2>&1 &); done
+for n in 1 2 3 4; do for i in {1..100}; do grep -q ^ready $A/l$n 2>/dev/null && break; sleep 0.1; done; done; sleep 0.5
 do_() { echo "$2" >> $A/c$1 }
 id() { grep '^open' $A/l$1 | awk '{print $2}' | tail -1 }
 show() { echo "-- $1"; window-tiler list-windows --all --format '%{window-id} %{app-name} %{window-layout}' | awk '/tedit|tplain/{print $1,$3}' > $A/layouts
     ./bin/wins | awk -v f=$A/layouts 'BEGIN{while((getline l < f)>0){split(l,p," ");y[p[1]]=p[2]}} $3==1 && /tedit|tplain/{print "   ",$1": "$4,$5,$6,$7,$8,y[$1]}' | sort }
 for i in 1 2 3 4; do do_ 3 open; sleep 0.9; done; do_ 4 open; sleep 1.5; fifth=$(id 4); show "four plain, and a fifth ($fifth): it floats"
 do_ 3 "close $(id 3)"; sleep 1.5; show "one of the four closed: $fifth is tiled"
-do_ 3 open; sleep 1.2; do_ 3 open; sleep 1.2; do_ 1 "open minw=875 minh=328 missmin=2"; sleep 1.5; show "an editor as the next one ($(id 1)): it fills the screen"
-sleep 2; ./bin/trackall 7000 4 > $A/trace & sleep 0.2
+do_ 3 open; sleep 1.2; do_ 3 "open dialog=1 w=334 h=173"; sleep 1.2; dialog=$(id 3); do_ 1 "open minw=875 minh=328 missmin=2"; sleep 1.5; show "an editor as the next one ($(id 1)): it fills the screen, but for a dialog ($dialog)"
+sleep 2; show "the dialog, which can't be minimised, still floats"; ./bin/trackall 7000 4 > $A/trace & sleep 0.2
 do_ 2 "open minw=875 minh=328"; sleep 1.2; show "a second editor ($(id 2)); the first takes no notice yet"
 sleep 5.5; wait %+ 2>/dev/null; show "once it has: the second alone"
 echo "   the second's frames once it had opened: $(grep " $(id 2) " $A/trace | awk '{print $4","$5" "$6"x"$7}' | uniq | tail -3 | tr '\n' ' ')"
