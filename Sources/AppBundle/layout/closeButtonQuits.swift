@@ -32,6 +32,13 @@ func mousePressCount() -> Int { pressCount.withLock { $0 } }
 /// app, and an app can hide and be shown again in that time: by the time it's looked at, it has never been hidden.
 @MainActor private var hiddenAt: [pid_t: ContinuousClock.Instant] = [:]
 
+/// When ⌘H was last pressed: the app that hides then was hidden by hand, and isn't done with. (⌘W closing one tab of
+/// several, then ⌘H, quit the app.)
+@MainActor private var commandHPressedAt: ContinuousClock.Instant? = nil
+
+@MainActor
+func noteCommandH() { commandHPressedAt = .now }
+
 /// From GlobalObserver, as an app hides.
 @MainActor
 func noteAppHid(_ app: NSRunningApplication) {
@@ -170,6 +177,7 @@ private func quitAppOnceItsWindowHasGone(_ pressed: PressedCloseButton, cause: S
         // Unity Hub while an editor runs: quitting the Hub closes the editors it opened.
         let hidItself = nsApp.isHidden || hiddenAt[app.pid].map { $0 >= pressed.pressedAt } == true
         if hidItself {
+            if commandHPressedAt.map({ $0 >= pressed.pressedAt }) == true { return }
             if nsApp.bundleIdentifier == "com.unity3d.unityhub",
                !NSRunningApplication.runningApplications(withBundleIdentifier: unityEditorBundleId).isEmpty
             {
@@ -269,8 +277,7 @@ private func webAppDataDir(_ webApp: URL?) -> String? {
 @MainActor
 func quitBrowserLeftByWebApp(bundleId: String?, bundleUrl: URL?) {
     guard isAutolayoutOn, TrayMenuModel.shared.isEnabled,
-          let bundleId, let dot = bundleId.range(of: ".app."),
-          case let browserId = String(bundleId[..<dot.lowerBound]), KnownBundleId(chromiumId: browserId) != nil
+          let bundleId, let browserId = browserId(ofWebApp: bundleId)
     else { return }
     let webAppDataDir = webAppDataDir(bundleUrl)
     Task.startUnstructured { @MainActor in
@@ -290,6 +297,15 @@ func quitBrowserLeftByWebApp(bundleId: String?, bundleUrl: URL?) {
             }
         }
     }
+}
+
+/// The id of the Brave or Chrome (or copy of one) that a web app was installed from, by the web app's own id. nil for
+/// any other app.
+func browserId(ofWebApp bundleId: String) -> String? {
+    guard let dot = bundleId.range(of: ".app."), case let browserId = String(bundleId[..<dot.lowerBound]),
+          KnownBundleId(chromiumId: browserId) != nil
+    else { return nil }
+    return browserId
 }
 
 /// Whether the app `pid` has no window at all, minimised ones included.

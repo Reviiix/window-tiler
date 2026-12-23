@@ -96,8 +96,10 @@ enum GlobalObserver {
         NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in // frame animation patch
             // ⌘W, looked at before the window (or a browser's tab, and maybe its window) closes. By the letter typed, not
             // the key.
-            guard event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command, !event.isARepeat,
-                  event.charactersIgnoringModifiers?.lowercased() == "w",
+            guard event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command, !event.isARepeat else { return }
+            let key = event.charactersIgnoringModifiers?.lowercased()
+            if key == "h" { Task.startUnstructured { @MainActor in noteCommandH() } }
+            guard key == "w",
                   let app = NSWorkspace.shared.frontmostApplication
             else { return }
             let lookup = startCommandWLookup(in: app)
