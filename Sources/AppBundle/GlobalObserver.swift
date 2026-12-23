@@ -72,8 +72,12 @@ enum GlobalObserver {
         nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main, using: onNotif)
         nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main, using: onNotif)
         nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { notification in // frame animation patch
-            let bundleId = (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
-            Task.startUnstructured { @MainActor in quitUnityHubIfLastEditorQuit(bundleId: bundleId) }
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let bundleId = app?.bundleIdentifier, bundleUrl = app?.bundleURL
+            Task.startUnstructured { @MainActor in
+                quitUnityHubIfLastEditorQuit(bundleId: bundleId)
+                quitBrowserLeftByWebApp(bundleId: bundleId, bundleUrl: bundleUrl)
+            }
         }
         // Frame animation patch: the Dock or the resolution has changed how much room there is (gcMonitors).
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
@@ -90,14 +94,16 @@ enum GlobalObserver {
             }
         }
         NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in // frame animation patch
-            // ⌘W in a browser, looked at before the tab (and maybe its window) closes. By the letter typed, not the key.
-            guard event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command, !event.isARepeat,
-                  event.charactersIgnoringModifiers?.lowercased() == "w",
-                  let browser = NSWorkspace.shared.frontmostApplication, isQuitByCommandW(browser),
-                  let bundleId = browser.bundleIdentifier
+            // ⌘W, looked at before the window (or a browser's tab, and maybe its window) closes. By the letter typed, not
+            // the key.
+            guard event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command, !event.isARepeat else { return }
+            let key = event.charactersIgnoringModifiers?.lowercased()
+            if key == "h" { Task.startUnstructured { @MainActor in noteCommandH() } }
+            guard key == "w",
+                  let app = NSWorkspace.shared.frontmostApplication
             else { return }
-            let lookup = startCommandWLookup(bundleId: bundleId)
-            Task.startUnstructured { @MainActor in quitBrowserIfCommandWClosedItsLastWindow(lookup) }
+            let lookup = startCommandWLookup(in: app)
+            Task.startUnstructured { @MainActor in quitAppIfCommandWClosedItsLastWindow(lookup) }
         }
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { event in
             let timestamp = event.timestamp, modifiers = event.modifierFlags, clickCount = event.clickCount // frame animation patch

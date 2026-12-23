@@ -428,6 +428,15 @@ final class MacApp: AbstractApp {
         }
     }
 
+    /// Frame animation patch: false for one macOS won't minimise (a modal dialog). Nil if the app doesn't answer.
+    func canBeMinimised(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> Bool? {
+        try await withWindow(windowId, cm) { window, job in
+            var canBe: DarwinBoolean = false
+            let answer = unsafe AXUIElementIsAttributeSettable(window, kAXMinimizedAttribute as CFString, &canBe)
+            return answer == .success ? canBe.boolValue : nil
+        }
+    }
+
     @MainActor func getWindowLevel(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> MacOsWindowLevel? {
         guard let nativeWindowId = nativeWindowId(of: windowId) else { return nil }
         return try await AppBundle::getWindowLevel(forNativeId: nativeWindowId, cm)
@@ -1908,6 +1917,11 @@ final class FrameAnimator {
                             }
                         }
                         self.jump(window, target, id: id)
+                        // Smaller when asked, and back to what it was in its tile: its size snaps to a grid (Terminal),
+                        // and it isn't made to flinch again in every other tile.
+                        if shrinksFirst, !didNothing, let back = getAxRect(window: window), back.hasSize(of: actual) {
+                            self.windowsShrinkingFirstDidNothingFor.insert(id)
+                        }
                         if didNothing {
                             self.windowsShrinkingFirstDidNothingFor.insert(id)
                             // Asked for a clearly smaller size and didn't budge: that's as small as its app lets it go
