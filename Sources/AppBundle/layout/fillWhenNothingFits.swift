@@ -12,7 +12,48 @@ import Common
 
 /// Windows minimised to make room: when, and how many mouse presses there had been. One that shows again straight away
 /// with no press since (an app too busy to minimise it) wasn't asked for, so it doesn't take the screen in its turn.
-@MainActor private var minimisedToMakeRoom: [OpaqueWindowId: (at: CFAbsoluteTime, pressNumber: Int)] = [:]
+@MainActor private var minimisedToMakeRoom: [OpaqueWindowId: MadeRoom] = [:]
+
+private struct MadeRoom {
+    let at = CFAbsoluteTimeGetCurrent()
+    let pressNumber = mousePressCount()
+    /// Seen to have gone. Until then it's still on its way, however long that takes.
+    var isGone = false
+}
+
+/// A busy app can miss being asked to minimise a window. A Unity editor that was importing answered 17 seconds later,
+/// with its window still there: it was taken for one that had been restored, and sent the window it had made room for
+/// away in its turn, and so on. So a window that hasn't gone is asked again, and isn't put back in the tiles meanwhile
+/// (normalizeLayoutReason), unless it's been clicked on since.
+@MainActor
+private func minimiseToMakeRoom(_ window: MacWindow) {
+    let id = window.windowId
+    let made = MadeRoom()
+    minimisedToMakeRoom = minimisedToMakeRoom.filter { made.at - $0.value.at < 3 || !$0.value.isGone }
+    minimisedToMakeRoom[id] = made
+    window.minimiseAtOnce()
+    Task.startUnstructured { @MainActor in
+        for wait in [1, 1, 2, 2, 4, 4, 8, 8, 15, 15] {
+            try await Task.sleep(for: .seconds(wait))
+            guard minimisedToMakeRoom[id]?.at == made.at else { return } // asked afresh since
+            guard let window = MacWindow.allWindows.first(where: { $0.windowId == id }), window.parent === macosMinimizedWindowsContainer,
+                  let nativeId = window.macApp.nativeWindowId(of: id), isWindowServerOrderedIn(nativeId) == true
+            else {
+                minimisedToMakeRoom[id]?.isGone = true
+                return
+            }
+            if mousePressCount() != made.pressNumber, window.macApp.nsApp.isActive { break }
+            logAnimated("window=\(id) was to be minimised to make room and is still there; asking again")
+            window.setNativeMinimized(true)
+        }
+        minimisedToMakeRoom[id] = nil
+        scheduleCancellableCompleteRefreshSession(.ax("stillThere"))
+    }
+}
+
+/// Whether `window`, minimised as far as the tree is concerned, still has to be by its app.
+@MainActor
+func isStillToBeMinimised(_ window: Window) -> Bool { minimisedToMakeRoom[window.windowId]?.isGone == false }
 
 @MainActor
 func wasJustMinimisedToMakeRoom(_ window: Window) -> Bool {
@@ -27,12 +68,7 @@ func fillScreenAsNothingFits(with window: MacWindow, in workspace: Workspace) {
     let others = otherWindows(sharingScreenWith: window, in: workspace)
         .filter { !($0.isFloating && $0.macApp === window.macApp) }
     logAnimated("window=\(window.windowId) can't fit on \(workspace.name): it fills the screen; minimising \(others.map(\.windowId))")
-    let now = CFAbsoluteTimeGetCurrent()
-    minimisedToMakeRoom = minimisedToMakeRoom.filter { now - $0.value.at < 3 }
-    for other in others {
-        minimisedToMakeRoom[other.windowId] = (now, mousePressCount())
-        other.minimiseAtOnce()
-    }
+    for other in others { minimiseToMakeRoom(other) }
     showDidNotFitOutline(around: window, on: workspace)
 }
 
@@ -73,11 +109,7 @@ func giveWay(_ windows: [MacWindow], on workspace: Workspace, atOnce: Bool = fal
     }
     if isWaitingForWindowsToGiveWay(workspace) { return true }
     givingWay[workspace.name] = nil
-    minimisedToMakeRoom = minimisedToMakeRoom.filter { now - $0.value.at < 3 }
-    for window in windows {
-        minimisedToMakeRoom[window.windowId] = (now, mousePressCount())
-        window.minimiseAtOnce()
-    }
+    for window in windows { minimiseToMakeRoom(window) }
     return true
 }
 

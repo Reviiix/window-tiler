@@ -99,6 +99,8 @@ import Common
                 }
             case .macos(let prevParentKind):
                 if !isMacosFullscreen && !isMacosMinimized && !isMacosWindowOfHiddenApp {
+                    // Frame animation patch: not restored, only slow to go (fillWhenNothingFits.swift).
+                    if window.parent === macosMinimizedWindowsContainer, isStillToBeMinimised(window) { continue }
                     // Frame animation patch: restored from the Dock, it goes to the Dock's screen, or to the screen
                     // with the fewest windows that has room for it (autolayoutShapes.swift).
                     if window.parent === macosMinimizedWindowsContainer { autolayoutWindowOpened(window, isNew: false) }
