@@ -29,8 +29,10 @@ id=$(plutil -extract CFBundleIdentifier raw "/Applications/$app.app/Contents/Inf
 for kv in CFBundleIdentifier=$id.app.bravetabtest CFBundleExecutable=webapp CFBundleName=webapp CFBundlePackageType=APPL "CrAppModeUserDataDir=$A/p/-/Web Applications/_crx_test"; do
     defaults write $W/Contents/Info ${kv%%=*} -string "${kv#*=}"
 done
-open -n -g $W --args $A/c $A/l; sleep 1.5; pressX $w 1; sleep 2.5
-print -r -- "-- × on the last window with a web app open: $(state), $(count) windows left (should be running, 0)"
+open -n -g $W --args $A/c $A/l; sleep 1.5; pressX $w 1
+# A red flash: a Window Tiler window at the Dock's level, bigger than a badge.
+red="no flash"; for i in {1..25}; do ./bin/badges | awk '$4>30 {f=1} END{exit !f}' && { red="flashed red"; break }; sleep 0.1; done; sleep 1
+print -r -- "-- × on the last window with a web app open: $(state), $(count) windows left, $red (should be running, 0, flashed red)"
 echo quit >> $A/c; sleep 5
 print -r -- "-- that web app quit too: $(state) (should be quit)"
 [ -n "$(pid)" ] && kill $(pid) && sleep 1

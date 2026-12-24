@@ -1,4 +1,5 @@
-// click x y [count] [cmd] | key <keycode> [cmd]: synthetic left click (a double-click with count 2, a command-click with cmd) or key press (with ⌘)
+// click x y [count] [cmd] | key <keycode> [cmd]: synthetic left click (a double-click with count 2, a command-click with cmd) or key press (with ⌘).
+// With CLICK_AWAY set, the mouse is moved away the moment the button is let go, as a hand on its way elsewhere does.
 import CoreGraphics; import Foundation
 let a = CommandLine.arguments
 if a[1] == "key" { 
@@ -26,6 +27,9 @@ func post(_ t: CGEventType, clickState: Int) {
 post(.mouseMoved); usleep(80_000)
 if cmd { commandKey(true); usleep(60_000) }
 for i in 1...count { post(.leftMouseDown, clickState: i); usleep(50_000); post(.leftMouseUp, clickState: i); if i < count { usleep(90_000) } }
+if ProcessInfo.processInfo.environment["CLICK_AWAY"] != nil {
+    for i in 1...6 { CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: p.x + Double(i * 40), y: p.y + Double(i * 30)), mouseButton: .left)?.post(tap: .cghidEventTap) }
+}
 if cmd { usleep(150_000); commandKey(false) }
 // (See drag.swift: a release posted just before the process ends can be lost.)
 usleep(120_000)

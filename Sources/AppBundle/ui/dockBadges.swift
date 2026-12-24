@@ -123,6 +123,7 @@ private func updateDockBadges(_ icons: [DockIcon]?) {
         removeAllBadges()
         return
     }
+    unpinClosedApps(Set(icons.filter { !$0.isRunning }.map(\.appUrl)))
     // The screens each running copy of an app has a window showing on, by position left to right (from 1).
     var numbers: [ObjectIdentifier: Int?] = [:]
     func screenNumber(_ workspace: Workspace) -> Int? {
@@ -337,6 +338,75 @@ private func readDockIcons(_ dock: pid_t) -> [DockIcon] {
         }
     }
     return icons
+}
+
+// ---------- Frame animation patch: a red flash on a Dock icon ----------
+// For an app that was closed and can't be quit (closedAppQuits.swift).
+
+private let flashCount = 5
+private let flashHalf: CFTimeInterval = 0.3
+
+/// Flashes the Dock icon of the app at `appUrl` red: of its copy `pid`, or of all of them if there's no such copy (an
+/// icon kept for an app that has gone). Does nothing while the Dock is out of sight.
+@MainActor
+func flashDockIcon(of appUrl: URL?, pid: pid_t?, isRunning: Bool = true) {
+    guard let url = appUrl?.standardizedFileURL else { return }
+    Task.startUnstructured { @MainActor in
+        var flashes: [NSWindow] = []
+        defer { for flash in flashes { flash.orderOut(nil) } }
+        for _ in 0 ..< flashCount {
+            // Looked for each time: the icons slide along as others come and go.
+            let icons = await dockIcons(of: url, pid: pid, isRunning: isRunning)
+            guard !icons.isEmpty, let mainScreenHeight = NSScreen.screens.first?.frame.height else { return }
+            while flashes.count > icons.count { flashes.removeLast().orderOut(nil) }
+            while flashes.count < icons.count {
+                let window = makeBadgeWindow(FlashView(frame: .zero))
+                window.hasShadow = false
+                window.alphaValue = 0
+                flashes.append(window)
+            }
+            for (flash, icon) in zip(flashes, icons) {
+                flash.setFrame(NSRect(x: icon.minX, y: mainScreenHeight - icon.maxY, width: icon.width, height: icon.height), display: true)
+                flash.orderFrontRegardless()
+            }
+            for alpha in [1.0, 0.0] {
+                NSAnimationContext.runAnimationGroup({ context in
+                    context.duration = flashHalf
+                    for flash in flashes { flash.animator().alphaValue = alpha }
+                }, completionHandler: nil)
+                try await Task.sleep(for: .milliseconds(Int(flashHalf * 1000)))
+            }
+        }
+    }
+}
+
+/// Whether the Dock still shows a running icon for the app at `appUrl` though no copy of it runs: macOS keeps one while
+/// something the app started is running.
+@MainActor
+func hasLeftoverDockIcon(_ appUrl: URL) async -> Bool {
+    let url = appUrl.standardizedFileURL
+    let icons = await dockIcons(of: url, pid: nil)
+    return !icons.isEmpty && runningCopies(of: url).isEmpty
+}
+
+@MainActor
+func dockIcons(of url: URL, pid: pid_t?, isRunning: Bool = true) async -> [CGRect] {
+    guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first, isDockShowing(dock) else { return [] }
+    let icons = await Task.detached(operation: { readDockIcons(dock.processIdentifier) }).value.filter { $0.appUrl == url && $0.isRunning == isRunning }
+    let copies = runningCopies(of: url)
+    if let pid, icons.count == copies.count, let index = copies.firstIndex(of: pid) { return [icons[index].frame] }
+    return icons.map(\.frame)
+}
+
+/// Red over the icon, in its shape.
+@MainActor private final class FlashView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        // An icon fills about four fifths of its square in the Dock.
+        let square = min(bounds.width, bounds.height) * 0.82
+        let icon = NSRect(x: bounds.midX - square / 2, y: bounds.midY - square / 2, width: square, height: square)
+        NSColor.systemRed.withAlphaComponent(0.75).setFill()
+        NSBezierPath(roundedRect: icon, xRadius: square * 0.23, yRadius: square * 0.23).fill()
+    }
 }
 
 // ---------- Frame animation patch: letters on the Dock icons ----------
