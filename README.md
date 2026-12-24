@@ -9,7 +9,8 @@ jumping them there.
   sit side by side, three are one big on the left with two stacked on the right, four take a corner each. A new window
   opens on the screen with the Dock, as a window restored from the Dock does, unless that screen already has four. Then
   it goes to the screen with the fewest windows; when every screen is full it floats until a slot comes free. A window that
-  needs more than its share takes it, and the windows beside it get narrower. A minimised window is moved while it's
+  can't go as narrow as its share (Unity on a laptop) never squeezes the others: whichever arrived last has the screen,
+  with a red outline to say why, and the other is minimised. A minimised window is moved while it's
   out of sight, so it comes out of the Dock straight onto the screen it's going to.
 - **Closed means quit.** However an app's last window is closed, the app quits and leaves the Dock, and nothing stays
   pinned there. If it can't quit (a browser whose web app is still open, an app asking about unsaved work), its Dock
