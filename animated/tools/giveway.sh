@@ -2,10 +2,11 @@
 # giveway.sh [shots folder]: a window that won't go narrower than 875 (a stand-in Unity editor, then a plain app's) is
 # open on the laptop and another one opens. The wide one should get a red outline where it is, then be minimised, and the
 # other should have its room, without being squeezed in beside it first. An editor has to go straight away; another app's
-# window the first time once it has refused its share. A window of its own app shouldn't send it away. Other windows are
-# minimised meanwhile, then restored.
+# window the first time once it has refused its share. A window of its own app shouldn't send it away. Restored beside
+# plain windows, the wide one should fill the screen with a red outline and they be minimised: nothing should ever be
+# squeezed into what it leaves. Other windows are minimised meanwhile, then restored.
 cd ${0:A:h}; A=/tmp/tapp-$$; mkdir -p $A; shots=$1
-pgrep -f "Unity Hub.app/Contents/MacOS/Unity Hub$" >/dev/null && ! pgrep -f "Unity.app/Contents/MacOS/Unity" >/dev/null && { echo "close Unity Hub first"; exit 1 }
+source ./hubsafe.sh
 bundle() { # name, id
     mkdir -p $A/$1.app/Contents/MacOS; cp bin/testapp $A/$1.app/Contents/MacOS/$1
     /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $2" -c "Add :CFBundleExecutable string $1" \
@@ -28,11 +29,13 @@ do_ 1 "open $wide"; sleep 2.5; show "an editor on its own"
 do_ 3 open; sleep 0.45; show "0.45 s after a plain one opened: the editor where it was, red outline"; shot outline
 sleep 1.6; show "2 s: the plain one has the screen"; shot after
 # (Back within three seconds without a click, it would be taken for one that never went.)
-sleep 2; do_ 1 "unmin $(id 1)"; sleep 2; show "the editor restored: they share"
-do_ 4 open; sleep 2; show "a second plain one: the editor gives way, the plain ones side by side"
-do_ 5 open; sleep 1; do_ 1 "unmin $(id 1)"; sleep 2; show "a third, and the editor restored: four"
-do_ 3 open; sleep 2.2; show "a fifth: the editor gives way to it, four plain ones"
+sleep 2; do_ 1 "unmin $(id 1)"; sleep 1.1; show "the editor restored: it fills the screen, red outline"
+sleep 2.5; do_ 4 open; sleep 2; show "a second plain one: the editor gives way, the plain one has the screen"
+sleep 1.5; do_ 3 "unmin $(id 3)"; sleep 1.5; show "the first plain one restored: side by side"
+do_ 1 "unmin $(id 1)"; sleep 1.1; show "the editor restored beside the two: it fills the screen, red outline"; shot fills
+sleep 2.5; do_ 5 open; sleep 2; show "a third plain one: it has the screen"
 for n in 3 4 5; do do_ $n quit; done; sleep 1.5
 do_ 2 "open $wide"; sleep 2.5; do_ 2 "open"; sleep 2.5; show "a wide window and another of its own app: both stay"
 do_ 2 "close $(id 2)"; sleep 1; rm $A/c4 $A/l4; a=($A/*4.app); ($a/Contents/MacOS/${a:t:r} $A/c4 $A/l4 >/dev/null 2>&1 &); sleep 1
 do_ 4 open; sleep 4; show "and one of another app: the wide one gives way"
+do_ 2 "unmin $(grep '^open' $A/l2 | awk '{print $2; exit}')"; sleep 1.1; show "the wide one restored: it fills the screen, red outline"

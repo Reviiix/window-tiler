@@ -5,7 +5,7 @@
 # keep the screen throughout and the first go once it answers, without the two changing places. Other windows are
 # minimised meanwhile, then restored.
 cd ${0:A:h}; A=/tmp/tapp-$$; mkdir -p $A
-pgrep -f "Unity Hub.app/Contents/MacOS/Unity Hub$" >/dev/null && ! pgrep -f "Unity.app/Contents/MacOS/Unity" >/dev/null && { echo "close Unity Hub first"; exit 1 }
+source ./hubsafe.sh
 bundle() { # name, id
     mkdir -p $A/$1.app/Contents/MacOS; cp bin/testapp $A/$1.app/Contents/MacOS/$1
     /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $2" -c "Add :CFBundleExecutable string $1" \
