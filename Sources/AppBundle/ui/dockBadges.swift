@@ -390,7 +390,7 @@ func hasLeftoverDockIcon(_ appUrl: URL) async -> Bool {
 }
 
 @MainActor
-private func dockIcons(of url: URL, pid: pid_t?, isRunning: Bool = true) async -> [CGRect] {
+func dockIcons(of url: URL, pid: pid_t?, isRunning: Bool = true) async -> [CGRect] {
     guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first, isDockShowing(dock) else { return [] }
     let icons = await Task.detached(operation: { readDockIcons(dock.processIdentifier) }).value.filter { $0.appUrl == url && $0.isRunning == isRunning }
     let copies = runningCopies(of: url)

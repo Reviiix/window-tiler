@@ -29,7 +29,7 @@ func unpinClosedApps(_ urls: Set<URL>) {
         let isAsked = await Task.detached { removeFromDock(url, dock: pid) }.value
         logAnimated("\(url.lastPathComponent) isn't running and is pinned to the Dock; \(isAsked ? "unpinned it" : "couldn't unpin it")")
         try await Task.sleep(for: .seconds(2))
-        if closedIcons[url]?.isHandled == true { // still there
+        if await !dockIcons(of: url, pid: nil, isRunning: false).isEmpty {
             logAnimated("\(url.lastPathComponent) is still in the Dock; flashing it")
             flashDockIcon(of: url, pid: nil, isRunning: false)
         }
