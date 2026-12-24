@@ -77,6 +77,7 @@ enum GlobalObserver {
             Task.startUnstructured { @MainActor in
                 quitUnityHubIfLastEditorQuit(bundleId: bundleId)
                 quitBrowserLeftByWebApp(bundleId: bundleId, bundleUrl: bundleUrl)
+                flashIfIconIsLeft(of: bundleUrl)
             }
         }
         // Frame animation patch: the Dock or the resolution has changed how much room there is (gcMonitors).

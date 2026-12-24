@@ -18,6 +18,7 @@
 //   hide | unhide | quit
 //   busy [ms=1000]                       holds the main thread that long, as a busy Unity editor does: accessibility
 //                                        gets no answer from it meanwhile
+//   child <seconds>                      starts something that goes on running for that long, whether or not the app quits
 //   refusequit                           from now on Quit is refused (logs "refused quit"), so the app can be watched
 //                                        after Window Tiler has tried to quit it. Hiding and unhiding log "hidden"/"shown".
 import AppKit
@@ -157,6 +158,9 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 case "hide": NSApp.hide(nil); log("did hide")
                 case "unhide": NSApp.unhide(nil); NSApp.activate(ignoringOtherApps: true); log("did unhide")
                 case "busy": usleep(UInt32((p.dropFirst().first.flatMap { Int($0) } ?? 1000) * 1000)); log("was busy")
+                case "child":
+                    let child = Process(); child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+                    child.arguments = [String(p.last ?? "10")]; try? child.run(); log("did child")
                 case "refusequit": refusesQuit = true; log("did refusequit")
                 case "quit": refusesQuit = false; NSApp.terminate(nil)
                 default: break

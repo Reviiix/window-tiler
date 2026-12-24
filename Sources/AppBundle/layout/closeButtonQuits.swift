@@ -8,7 +8,10 @@ import os
 // that leaves its app with no window at all (none showing, minimised or in full screen), or that hides the whole app
 // (as Unity Hub's does), now quits the app, as if Quit had been chosen: it can still ask about unsaved work. So does a
 // click on the close button of a browser window's only tab (Brave, Chrome), which closes the window too, and ⌘W on
-// any app's last window. When a browser's web app quits (YouTube), a browser left with no window goes too. A window that doesn't close (a "save changes?" sheet) quits nothing. Finder is left running, Unity Hub too
+// any app's last window, and closing it any other way: a menu, another shortcut, a middle click on a tab
+// (quitAppIfItsLastWindowWent). When a browser's web app quits (YouTube), a browser left with no window goes too.
+// Leon's rule: an app that's closed always quits and leaves the Dock, and one that can't has its Dock icon flash red
+// (closedAppQuits.swift). A window that doesn't close (a "save changes?" sheet) quits nothing. Finder is left running, Unity Hub too
 // while a Unity editor is open (quitting the Hub closes them), a browser while one of its installed web apps is
 // (quitting Brave closes its YouTube Music), and with Window Tiler disabled the red button is macOS's alone.
 
@@ -193,6 +196,7 @@ private func quitAppOnceItsWindowHasGone(_ pressed: PressedCloseButton, cause: S
         if closed?.lifeStatus == .alive {
             if start.duration(to: .now) < .milliseconds(1500) { continue }
             logAnimated("\(cause): window=\(pressed.windowId) of \(nsApp.localizedName ?? "?") still there after 1.5 s")
+            flashIfStillThere(pressed, nsApp)
             if nsApp.bundleIdentifier == unityEditorBundleId { quitHiddenUnityHubOnceEditorsAreGone(cause: cause) }
             return
         }
@@ -205,13 +209,7 @@ private func quitAppOnceItsWindowHasGone(_ pressed: PressedCloseButton, cause: S
         goneSince = gone
         if gone.duration(to: .now) >= .milliseconds(400) { break }
     }
-    let webApps = runningWebApps(of: nsApp, pid: app.pid)
-    if !webApps.isEmpty {
-        logAnimated("\(cause): window=\(pressed.windowId) was the last of \(nsApp.localizedName ?? "?"), but its web apps \(webApps.joined(separator: ", ")) are open, so it's left running")
-        return
-    }
-    logAnimated("\(cause): window=\(pressed.windowId) was the last of \(nsApp.localizedName ?? "?"); quitting it")
-    nsApp.terminate()
+    quitClosedApp(nsApp, pid: app.pid, lastWindow: pressed.windowId, cause: cause)
 }
 
 let unityEditorBundleId = "com.unity3d.UnityEditor5.x"
@@ -254,7 +252,7 @@ private func isChromiumBrowser(_ app: NSRunningApplication) -> Bool {
 /// closes them too. A copy of the browser started with another --user-data-dir (a Brave profile app) has web apps of
 /// its own, told apart by the data folder in each one's Info.plist; one whose folder can't be read is counted.
 @MainActor
-private func runningWebApps(of browser: NSRunningApplication, pid: pid_t) -> [String] {
+func runningWebApps(of browser: NSRunningApplication, pid: pid_t) -> [String] {
     guard let browserId = browser.bundleIdentifier, let defaultDataDir = chromiumDefaultDataDir(of: browser) else { return [] }
     let dataDir = URL(fileURLWithPath: userDataDir(of: pid) ?? defaultDataDir).standardizedFileURL.path
     return NSWorkspace.shared.runningApplications.filter { webApp in
@@ -293,7 +291,7 @@ func quitBrowserLeftByWebApp(bundleId: String?, bundleUrl: URL?) {
                 let isInBackground = browser.activationPolicy == .prohibited
                 guard await Task.detached(operation: { hasNoWindow(pid, ifNoAnswer: isInBackground) }).value else { continue }
                 logAnimated("\(bundleId) quit and left \(browser.localizedName ?? browserId) pid=\(pid) running with no window; quitting it")
-                browser.terminate()
+                quitAndMakeSure(browser)
             }
         }
     }
@@ -309,7 +307,7 @@ func browserId(ofWebApp bundleId: String) -> String? {
 }
 
 /// Whether the app `pid` has no window at all, minimised ones included.
-private func hasNoWindow(_ pid: pid_t, ifNoAnswer: Bool) -> Bool {
+func hasNoWindow(_ pid: pid_t, ifNoAnswer: Bool) -> Bool {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 0.5)
     var value: CFTypeRef?
@@ -347,7 +345,7 @@ private func quitHiddenUnityHubOnceEditorsAreGone(cause: String) {
         }
         if isHubShowing { return }
         logAnimated("\(cause): the last Unity editor has gone and Unity Hub shows no window; quitting it")
-        hub.terminate()
+        quitAndMakeSure(hub)
     }
 }
 
