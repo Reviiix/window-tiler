@@ -93,6 +93,9 @@ func flashIfIconIsLeft(of bundleUrl: URL?) {
     Task.startUnstructured { @MainActor in
         try await Task.sleep(for: .seconds(6))
         guard await hasLeftoverDockIcon(bundleUrl) else { return }
+        // Twice: the icon of one opened again and closed again since is on its way out.
+        try await Task.sleep(for: .seconds(2))
+        guard await hasLeftoverDockIcon(bundleUrl) else { return }
         logAnimated("\(bundleUrl.lastPathComponent) has quit but its Dock icon is still there; flashing it")
         flashDockIcon(of: bundleUrl, pid: nil)
     }
