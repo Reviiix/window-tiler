@@ -1,7 +1,7 @@
 import AppKit
 import Common
 
-struct Rect: Withable, TilerAny {
+struct Rect: Withable, TilerAny, Equatable {
     var topLeftX: CGFloat
     var topLeftY: CGFloat
 

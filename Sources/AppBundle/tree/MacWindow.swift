@@ -118,6 +118,7 @@ final class MacWindow: Window {
         autolayoutWindowClosed(windowId) // frame animation patch
         if !skipClosedWindowsCache { cacheClosedWindowIfNeeded() }
         let parent = unbindFromParent().parent
+        quitAppIfItsLastWindowWent(self, from: parent) // frame animation patch
         let deadWindowWorkspace = parent.nodeWorkspace
         let focus = globalFocus
         if let deadWindowWorkspace, deadWindowWorkspace == focus.workspace ||

@@ -9,7 +9,12 @@ jumping them there.
   sit side by side, three are one big on the left with two stacked on the right, four take a corner each. A new window
   opens on the screen with the Dock, as a window restored from the Dock does, unless that screen already has four. Then
   it goes to the screen with the fewest windows; when every screen is full it floats until a slot comes free. A window that
-  needs more than its share takes it, and the windows beside it get narrower.
+  can't go as narrow as its share (Unity on a laptop) never squeezes the others: whichever arrived last has the screen,
+  with a red outline to say why, and the other is minimised. A minimised window is moved while it's
+  out of sight, so it comes out of the Dock straight onto the screen it's going to.
+- **Closed means quit.** However an app's last window is closed, the app quits and leaves the Dock, and nothing stays
+  pinned there. If it can't quit (a browser whose web app is still open, an app asking about unsaved work), its Dock
+  icon flashes red. Finder stays, and Unity Hub does while an editor is open.
 - **Animated.** Windows slide and resize smoothly between tiles, grow in when they open, and leave a shrinking shape
   behind when they close. Slow apps (browsers, Electron apps) are followed frame by frame, not snapped.
 - **Tabs understood.** A tab group (Finder, Terminal, Fork) keeps its tile when a tab is opened, switched or closed.

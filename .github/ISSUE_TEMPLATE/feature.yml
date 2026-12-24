@@ -71,6 +71,6 @@ body:
     id: references
     attributes:
       label: Sketches, recordings or references
-      description: A sketch of the layout, a screen recording of the current behaviour, or a link to another window manager that does it (AeroSpace, yabai, Rectangle).
+      description: A sketch of the layout, a screen recording of the current behaviour, or a link to another window manager that does it (yabai, Rectangle).
     validations:
       required: false

@@ -428,6 +428,15 @@ final class MacApp: AbstractApp {
         }
     }
 
+    /// Frame animation patch: where a minimised window will come back (minimisedWindowPlacing.swift).
+    func setFrameWhileMinimised(_ windowId: OpaqueWindowId, _ rect: Rect) {
+        _ = withWindowAsync(windowId, .nonCancellable) { [axApp] window, job in
+            // Not one that's been restored since: that's laid out as usual.
+            guard window.getIndividual(Ax.minimizedAttr).valueOrNil == true else { return }
+            try disableAnimations(app: axApp.threadGuarded, job) { try setFrame(window, rect.topLeftCorner, rect.size, job) }
+        }
+    }
+
     /// Frame animation patch: false for one macOS won't minimise (a modal dialog). Nil if the app doesn't answer.
     func canBeMinimised(_ windowId: OpaqueWindowId, _ cm: CancellationMode) async throws -> Bool? {
         try await withWindow(windowId, cm) { window, job in
@@ -1330,6 +1339,8 @@ final class FrameAnimator {
     /// See recheckLeastSize: the latest run of rechecks for each window, and when its last few limits were dropped.
     private var leastSizeRechecks: [UInt32: Int] = [:]
     private var leastSizeDrops: [UInt32: [CFAbsoluteTime]] = [:]
+    /// Windows that have just been asked for less than their least size, to see whether they take it.
+    private var leastSizesBeingTried: Set<UInt32> = []
     private var checkChains: [UInt32: (target: Rect, run: Int, corrections: Int, lastSize: CGSize?)] = [:]
     private var checkRuns = 0
     private var timer: CFRunLoopTimer? = nil
@@ -1864,15 +1875,22 @@ final class FrameAnimator {
         }
         let timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + delay, 0, 0, 0) { [weak self] _ in
             guard let self, let chain = self.checkChains[id], chain.run == run else { return } // another run took over
-            var goesOn = false
+            var goesOn = false, next = Array(delays.dropFirst())
             defer {
                 if goesOn {
-                    self.look(window, id: id, target, delays: Array(delays.dropFirst()), run: run)
+                    self.look(window, id: id, target, delays: next, run: run)
                 } else if self.checkChains[id]?.run == run {
                     self.checkChains[id] = nil
                 }
             }
             guard self.animations[id] == nil, self.lastTargets[id]?.isClose(to: target) == true, !isLeftMouseButtonPressed else { return }
+            // Smaller than its tile only to see whether it can be (recheckLeastSize). Put back before that had been
+            // seen, a window that went down to 740 was taken to need the 800 its app's window had needed another time.
+            if self.leastSizesBeingTried.contains(id) {
+                goesOn = true
+                next.insert(0.3, at: 0)
+                return
+            }
             guard let actual = getAxRect(window: window) else {
                 // No answer, but the window is still there (a busy app): look again later.
                 goesOn = windowServerRect(id) != nil
@@ -2063,10 +2081,12 @@ final class FrameAnimator {
             let isHeldTall = least.height > 0 && before.height <= least.height + 1
             guard isHeldWide || isHeldTall else { return }
             AnimatingWindowRegistry.shared.markFinished(pid: self.pid, id: id)
+            self.leastSizesBeingTried.insert(id)
             window.set(Ax.sizeAttr, CGSize(width: isHeldWide ? max(100, before.width - 60) : before.width,
                                            height: isHeldTall ? max(100, before.height - 60) : before.height))
             // Read a moment later: some apps (Electron ones) answer with the old size first.
             self.after(0.2) { [weak self] in
+                self?.leastSizesBeingTried.remove(id)
                 guard let self, self.leastSizeRechecks[id] == run else { return }
                 guard let after = getAxRect(window: window) else { return self.recheckLeastSize(window, id: id, delays: Array(delays.dropFirst())) }
                 let isWidthWrong = isHeldWide && after.width < least.width - 1, isHeightWrong = isHeldTall && after.height < least.height - 1

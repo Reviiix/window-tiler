@@ -10,7 +10,7 @@ quit if the tool launched it.
 ## Build
 
     cd animated/tools && mkdir -p bin
-    for t in testapp wins trackall drag click dockicon follow unmin badges closebutton; do swiftc -O $t.swift -o bin/$t; done
+    for t in testapp wins trackall drag click dockicon follow unmin badges closebutton dockpin; do swiftc -O $t.swift -o bin/$t; done
 
 `bin/` and `runs/` are not in git.
 
@@ -25,6 +25,7 @@ quit if the tool launched it.
 | `click x y [count] [cmd]` / `click key <keycode> [cmd]` | A click (a double-click with count 2, a command-click with cmd) or a key press (with ⌘). |
 | `dockicon <app name>` | Where that app's Dock icon is (one line per icon for an app open twice). |
 | `badges` | Window Tiler's Dock badges: where each is and how wide (a badge for two screens is wider). |
+| `dockpin <app name>` | Pins that app's Dock icon (Keep in Dock). |
 | `closebutton <window id> [tab <n>]` | Where that window's red button is, or the × of tab n in Brave or Chrome (tab 0: how many tabs). |
 | `unmin <window id>...` | Un-minimises those windows, whoever's they are: for tests that minimise windows they didn't open. |
 | `analyze.py <trace> <window id>` | Steps, gaps between steps and direction changes for one window in a `trackall` trace. |
@@ -37,12 +38,14 @@ quit if the tool launched it.
 | `least.sh [monitor] [minw] [minh]` | A window that can't shrink to its tile: it should get the room it needs and its neighbour the rest. |
 | `leastdrag.sh [monitor]` | Beside such a window: the divider should follow a drag and stay where it's left, and dragging the neighbour across it should swap them once. |
 | `leaststale.sh [minw] [minh] [real]` | A window that needed more than its share, and then doesn't: the two should go back to the same size. With `real` it still does, and should keep its room without being seen to change size. |
-| `widepair.sh` | Windows too wide to be side by side on the laptop: two should be stacked, or share a column beside a plain one; one minimised and restored should have its room at once. Minimises the windows that are open, and puts them back. |
-| `thirdwide.sh [shots folder]` | A third such window, new, restored, or arriving where there are four: it should fill the screen, the others be minimised, and a red outline show for about two seconds. Not while the Mac is locked. Minimises the windows that are open, and puts them back, except a Unity editor's (Unity doesn't list a minimised window): click its Dock icon. |
-| `giveway.sh` | A window that won't go narrower than 875 is open and another one opens: the wide one should get a red outline and be minimised, and the other have its room. Minimises the windows that are open, and puts them back. |
-| `tallone.sh` | A window that won't go lower than 600, as WhatsApp's: it should get a column to itself, straight away the second time its app is opened, and give way to a third other window; restored beside three, it should fill the screen with a red outline. Minimises the windows that are open, and puts them back. |
-| `oneeditor.sh` | Stand-in Unity editors on the laptop: only one should show at a time, the one just opened or restored filling the screen with a red outline, without lying over the other first. One beside a plain window should share. Minimises the windows that are open, and puts them back, except a real editor's. |
-| `fifth.sh` | A fifth window on the laptop: a plain one floats and should be tiled as soon as there's a slot, a stand-in Unity editor should fill the screen, leaving only a dialog (which can't be minimised) floating. Then an editor that's slow to minimise: the one that sent it away should keep the screen. Minimises the windows that are open, and puts them back. |
+| `widepair.sh` | Windows of one app too wide to be side by side on the laptop: two should be stacked, or share a column beside a plain one; one minimised and restored should have its room at once. Minimises the windows that are open, and puts them back. |
+| `thirdwide.sh [shots folder]` | Such windows of several apps: each one that arrives, new or restored, beside another or plain ones, should fill the screen, the others be minimised, and a red outline show for about two seconds. Not while the Mac is locked. Minimises the windows that are open, and puts them back, except a Unity editor's (Unity doesn't list a minimised window): click its Dock icon. |
+| `giveway.sh` | A window that won't go narrower than 875 is open and another one opens: the wide one should get a red outline and be minimised, and the other have its room. Restored beside plain ones, it should fill the screen and they be minimised. Minimises the windows that are open, and puts them back. |
+| `tallone.sh` | A window that won't go lower than 600, as WhatsApp's: narrow enough for half the screen, it should get a column to itself, straight away the second time its app is opened, and give way to a third other window; restored beside three, it should fill the screen with a red outline. Minimises the windows that are open, and puts them back. |
+| `hubsafe.sh` | Not run by itself: keeps the scripts with stand-in Unity editors from running where they would quit the real Unity Hub. |
+| `oneeditor.sh` | Stand-in Unity editors on the laptop: only one should show at a time, the one just opened or restored filling the screen with a red outline, without lying over the other first. One opened beside a plain window should fill it too. Minimises the windows that are open, and puts them back, except a real editor's. |
+| `widestart.sh` | A stand-in Unity editor and a plain window both on the laptop as Window Tiler starts: the one in use should have the screen. Restarts Window Tiler twice. Minimises the windows that are open, and puts them back, except a real editor's. |
+| `fifth.sh` | A fifth window on the laptop, with no other screen connected: a plain one floats and should be tiled as soon as there's a slot, a stand-in Unity editor should fill the screen, leaving only a dialog (which can't be minimised) floating. Then an editor that's slow to minimise: the one that sent it away should keep the screen. Minimises the windows that are open, and puts them back. |
 | `tabs.sh [monitor] [other\|same] [n] [extra]` | New tabs in a tab group that shares a column (with `extra` more windows on the screen): the group should keep its slot and the column its halves. |
 | `dragslow.sh [n] [other\|same] [x] [y]` | A slow-redraw window dragged from the laptop to the left screen: it should end in a tile there, not where it was let go. |
 | `rowdown.sh [n]` | Claude's window (Electron) sent from the right half of the left screen to its bottom row: it should never drop onto the laptop screen below. |
@@ -55,12 +58,13 @@ quit if the tool launched it.
 | `tabmin.sh [monitor] [tabs]` | Minimises and restores a tab group beside a plain window: the group should come back to its slot on the same screen, its background tabs never get tiles, and nothing else move. |
 | `sameframe.sh [monitor]` | A second window opened exactly on top of the first, as a JetBrains IDE opens a second project: each should get a tile of its own, with no hand-overs between them. |
 | `closequit.sh [monitor]` | The red button: closing one of two windows leaves the app open, the last one (or one that only hides, as Slack's does) quits it, and one beside a minimised window doesn't. ⌘W does the same. |
-| `bravetab.sh [app]` | A throwaway Brave with a temporary profile: the × of its last window's only tab, or ⌘W there, should quit it. The × of one of two tabs, or in one of two windows, shouldn't, nor while one of its web apps (a stand-in) is open; that web app quitting then should quit it. |
+| `closeany.sh [shot.png]` | A last window closed another way than those (as from a menu), just after a key press, should quit its app, and a pin shouldn't keep it in the Dock; one that goes by itself shouldn't. An app that refuses to quit should have its Dock icon flash red and be forced to after 20 s, and one whose icon stays after it has quit should flash too. Keep off the keyboard and mouse. |
+| `bravetab.sh [app]` | A throwaway Brave with a temporary profile: the × of its last window's only tab, or ⌘W there, should quit it. The × of one of two tabs, or in one of two windows, shouldn't, nor while one of its web apps (a stand-in) is open (its Dock icon should flash red); that web app quitting then should quit it. |
 | `hubclose.sh [monitor] [plain\|behind\|back\|hub]` | A test app whose red button hides the whole app, as Unity Hub's does: it should stay hidden (and be asked to quit). `back` shows it again 50 ms later, `hub` runs it as a Unity Hub (needs a Unity editor open), which should be hidden again. |
 | `hubaftereditor.sh [shown]` | A stand-in Unity Hub, hidden, and a stand-in editor that quits by itself (not its red button): the Hub should be quit after it. With `shown`, the Hub has a window showing and should be left running. |
 | `dockscreen.sh [from]` | Opens test windows with focus on another screen: each should open on the Dock's screen, a second one of the same app too, one minimised on another screen when it's restored, and ones too wide for a share of it. |
 | `minbadge.sh` | A test app's window shown, minimised and restored: its Dock icon should have a screen number badge, then none, then one again. |
-| `unminhome.sh [rounds]` | A window on another screen minimised and restored, with a second window opening as it comes back, several times: it should come back on the Dock's screen every time. |
+| `unminhome.sh [rounds]` | A window on another screen minimised and restored, with a second window opening as it comes back, several times: it should come back on the Dock's screen every time, without being seen on the other screen first. |
 | `unminrestart.sh` | A window on another screen minimised, Window Tiler restarted, then the window restored: it should come back on the Dock's screen. |
 | `newwindow.sh [n]` | Opens test windows one at a time and prints where each was drawn as it opened: it should be in sight where its app put it for a frame or two at most, then grow into its tile. |
 | `dropwide.sh` | A window too wide for its share, moved off the Dock's screen, then dragged back onto it and dropped: it should stay where it was dropped. |

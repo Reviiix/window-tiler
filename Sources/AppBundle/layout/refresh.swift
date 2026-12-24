@@ -166,6 +166,7 @@ func refreshObs(_: AXObserver, _ element: AXUIElement, notif: CFString, _: Unsaf
     // before anything else is asked of it.
     if notif == kAXWindowCreatedNotification as String, let pid { NewWindowParking.shared.parkIfNew(element, pid: pid) }
     Task.startUnstructured { @MainActor in
+        if notif == kAXWindowMiniaturizedNotification as String, let pid { noteWindowMinimised(pid: pid) } // frame animation patch
         if !TrayMenuModel.shared.isEnabled { return }
         // Frame animation patch: a closed window re-tiles straight away instead of after a complete refresh.
         // runLightSession lays out and then schedules the complete refresh itself.
@@ -252,6 +253,7 @@ private func layoutWorkspaces() async throws {
             try await (window as! MacWindow).hideInCorner(corner) // todo as!
         }
     }
+    placeMinimisedWindows() // frame animation patch
 }
 
 @MainActor

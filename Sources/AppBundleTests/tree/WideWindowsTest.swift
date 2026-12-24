@@ -91,6 +91,15 @@ struct WideWindowsTest {
         #expect(tooBigForAnEvenShare(sizes: [unity, claude], arrival: 1, canGo: [true, true], room: ColumnRoom(width: 1904, height: 1000, gap: 8)) == [])
     }
 
+    @Test func testAWindowTooWideForAnEvenShare() {
+        #expect(isTooWideForAnEvenShare(unity.width, room: room))
+        #expect(isTooWideForAnEvenShare(whatsApp.width, room: room))
+        #expect(!isTooWideForAnEvenShare(claude.width, room: room))
+        #expect(!isTooWideForAnEvenShare(0, room: room))
+        #expect(!isTooWideForAnEvenShare(752, room: room)) // only a few points over
+        #expect(!isTooWideForAnEvenShare(unity.width, room: ColumnRoom(width: 1904, height: 1000, gap: 8)))
+    }
+
     @Test func testAWindowTooTallForAnEvenShareGivesWay() {
         let tall = CGSize(width: 600, height: 600)
         #expect(going(tall, claude, arrival: 1) == [])

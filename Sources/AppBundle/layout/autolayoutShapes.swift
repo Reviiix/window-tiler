@@ -13,10 +13,11 @@ import Common
 // A fifth window arriving on a screen moves to the visible screen with the fewest windows, if one has fewer than 4;
 // when every screen is full it floats instead, until there's a slot for it. One that needs more than an even share
 // doesn't float: it fills the screen, as below.
-// A window that needs more than its share (a Unity editor won't go narrower than 875, more than half the laptop) takes
-// what it needs and its neighbours get narrower (TilingContainer.fittedSizes); it isn't sent to another screen. Windows
-// too wide to be side by side share a column instead, and two on their own are stacked; one too tall to be stacked
-// (WhatsApp won't go lower than 600) gets a column to itself (arrangeToFit).
+// A window that won't go as narrow as an even share (a Unity editor won't go below 875, more than half the laptop)
+// doesn't share a screen with other apps' windows: arriving beside them it fills the screen and they're minimised
+// (isTooWideToShare). It isn't sent to another screen. One too tall to be stacked gets a column to itself
+// (arrangeToFit). An app's own windows do share, whatever they need: the wide one takes it and the others get narrower
+// (TilingContainer.fittedSizes), two too wide to be side by side share a column, and two on their own are stacked.
 // With no way to fit them all, the one that arrived last fills the screen and the others are minimised
 // (fillWhenNothingFits.swift). Unity editors aren't stacked: if two can't be side by side, only the one that arrived
 // last is shown.
@@ -56,7 +57,14 @@ func applyAutolayoutShapes() {
         // A screen that's already in shape doesn't move.
         guard let previous = tiledWindowsByWorkspace[workspace.name] else {
             tiledWindowsByWorkspace[workspace.name] = ids
-            if (2...maxWindowsPerScreen).contains(windows.count) { arrange(root, slotOrder(root)) }
+            if (2...maxWindowsPerScreen).contains(windows.count) {
+                arrange(root, slotOrder(root))
+                // One too big to share the screen doesn't here either: the window in use counts as the one that
+                // arrived, so it stays and what doesn't fit beside it goes.
+                if let inUse = windows.first(where: { $0 == globalFocus.windowOrNil }) ?? root.mostRecentWindowRecursive {
+                    latestArrivals[workspace.name] = (inUse.windowId, CFAbsoluteTimeGetCurrent())
+                }
+            }
             continue
         }
         if previous == ids { continue }
@@ -114,8 +122,8 @@ private let arrivalTime: CFTimeInterval = 30
 /// Two windows 875 wide at least don't fit side by side on the laptop (1480). One in each column, they lay over each
 /// other or poked off the screen, though stacked in one column they both fit. Looked at on every pass, as a window's
 /// limit is only found out once it has refused its tile. Heights count too: WhatsApp (600 high at least) stacked with
-/// Claude (400) lay over it by 150. With no arrangement that fits (three wide windows), or with two Unity editors, which are no use at half height, the window that has just arrived is left alone there. If none has
-/// (they were there when Window Tiler started), two are stacked and three left as they are.
+/// Claude (400) lay over it by 150. With no arrangement that fits (three wide windows), or with two Unity editors, which are no use at half height, the window that has just arrived is left alone there. So is one that's
+/// too wide for an even share. If none has just arrived, two are stacked and three left as they are.
 @MainActor
 private func arrangeToFit(_ workspace: Workspace) {
     let root = workspace.rootTilingContainer
@@ -128,11 +136,17 @@ private func arrangeToFit(_ workspace: Workspace) {
     }
     // Later, a tall window above or below a small one can be what was wanted (it was dragged there).
     if arrival != nil { room.leastHeight = usualLeastHeight }
-    if let arrival, isEditorWithNoRoomBeside(arrival, in: windows, room: room) {
+    if let arrival, isEditorWithNoRoomBeside(arrival, in: windows, room: room) || isTooWideToShare(arrival, with: windows, room: room) {
         leaveAlone(arrival, on: workspace)
         return
     }
-    let tooBig = arrival.map { windowsToGiveWay(to: $0, among: windows, room: room) } ?? []
+    let sizes = windows.map(\.leastSize)
+    var tooBig = arrival.map { windowsToGiveWay(to: $0, among: windows, room: room) } ?? []
+    // With no room for them all, somebody has to go. One that's only remembered to be too big (a tall window in a
+    // column of its own isn't at its limit, so it never gets to show it) goes rather than everything but the arrival.
+    if let arrival, tooBig.isEmpty, !canShareScreen(sizes: sizes, room: room) {
+        tooBig = windowsToGiveWay(to: arrival, among: windows, room: room, trustingRemembered: true)
+    }
     if giveWay(tooBig, on: workspace) {
         if isWaitingForWindowsToGiveWay(workspace) { return }
         let staying = windows.filter { window in !tooBig.contains { $0 == window } }
@@ -141,7 +155,6 @@ private func arrangeToFit(_ workspace: Workspace) {
         arrangeToFit(workspace) // two tall ones may still have to change places
         return
     }
-    let sizes = windows.map(\.leastSize)
     if windows.count == 2 {
         let fits = doColumnsFit([[0], [1]], sizes: sizes, room: room)
         if !fits, let arrival, !doColumnsFit([[0, 1]], sizes: sizes, room: room) {
@@ -178,29 +191,48 @@ private func arrangeToFit(_ workspace: Workspace) {
 /// The windows that are in the way of `arrival`: they won't go as small as an even share of the screen. Leon's rule: a
 /// Unity editor (875 of the laptop's 1480) kept that much when Claude opened, and Claude got what was left.
 /// Not those of its own app (an editor's own panel or a second document would send its main window away), and not if
-/// `arrival` is too wide itself: then it's fitted in or left alone, as above.
+/// `arrival` is too wide itself: then it's left alone, as above.
 @MainActor
-private func windowsToGiveWay(to arrival: MacWindow, among windows: [Window], room: ColumnRoom) -> [MacWindow] {
+private func windowsToGiveWay(
+    to arrival: MacWindow, among windows: [Window], room: ColumnRoom, trustingRemembered: Bool = false,
+) -> [MacWindow] {
     guard let index = windows.firstIndex(of: arrival) else { return [] }
-    // One only known from the last time its app ran is asked first (MacApp.recheckLeastSize): it would be sent away
-    // for nothing if it had changed, and never be found out.
-    let sizes = windows.map { window in
-        if window == arrival { return window.leastSize }
-        let proven = window.provenLeastSize
-        let isEditor = (window as? MacWindow)?.macApp.rawAppBundleId == unityEditorBundleId
-        return isEditor && proven.width == 0 ? CGSize(width: unityEditorLeastWidth, height: proven.height) : proven
-    }
+    let sizes = windows.map { $0 == arrival || trustingRemembered ? $0.leastSize : sizeToGoBy(of: $0) }
     let canGo = windows.map { ($0 as? MacWindow).map { $0.macApp !== arrival.macApp && !$0.isNativeFullscreenInTile } ?? false }
     return tooBigForAnEvenShare(sizes: sizes, arrival: index, canGo: canGo, room: room).compactMap { windows[$0] as? MacWindow }
 }
 
+/// Whether `arrival` won't go as narrow as an even share of the screen, with another app's window there. Leon's rule: a
+/// Unity editor restored beside two Claudes took 875 of the laptop's 1480 and squeezed them into what was left. It
+/// fills the screen instead. Beside only its own app's windows (its own panels, a second document) it shares.
+@MainActor
+private func isTooWideToShare(_ arrival: MacWindow, with windows: [Window], room: ColumnRoom) -> Bool {
+    windows.contains { ($0 as? MacWindow).map { $0.macApp !== arrival.macApp } ?? false } &&
+        isTooWideForAnEvenShare(sizeToGoBy(of: arrival).width, room: room)
+}
+
+/// The least size a window is sent away for, or sends others away for. One only known from the last time its app ran is
+/// asked first (MacApp.recheckLeastSize): it would be done for nothing if it had changed, and never be found out. A
+/// Unity editor's isn't in doubt. (An editor's undocked panel, which can be small, has shown no limit.)
+@MainActor
+private func sizeToGoBy(of window: Window) -> CGSize {
+    let proven = window.provenLeastSize
+    guard proven.width == 0, let window = window as? MacWindow, window.macApp.rawAppBundleId == unityEditorBundleId,
+          window.leastSize.width > 0 || !MacWindow.allWindows.contains(where: { $0 != window && $0.macApp === window.macApp })
+    else { return proven }
+    return CGSize(width: unityEditorLeastWidth, height: proven.height)
+}
+
+/// Every share is half as wide as the screen. A few points over is let go, as in doColumnsFit (Fork and Brave need 752
+/// of 736).
+func isTooWideForAnEvenShare(_ width: CGFloat, room: ColumnRoom) -> Bool { width > room.width / 2 + 24 }
+
 /// Which windows (by index in `sizes`, their least sizes) have to go for the rest to have even shares, with the one at
-/// `arrival` staying. Every share is half as wide as the screen. Two windows have its whole height, three have one
-/// share that does, and four none. A few points over is let go, as in doColumnsFit (Fork and Brave need 752 of 736).
+/// `arrival` staying. Two windows have the screen's whole height, three have one share that does, and four none.
 func tooBigForAnEvenShare(sizes: [CGSize], arrival: Int, canGo: [Bool], room: ColumnRoom) -> [Int] {
-    let width = room.width / 2 + 24, height = (room.height - room.gap) / 2 + 24
-    guard sizes[arrival].width <= width else { return [] }
-    var going = sizes.indices.filter { $0 != arrival && canGo[$0] && sizes[$0].width > width }
+    let height = (room.height - room.gap) / 2 + 24
+    guard !isTooWideForAnEvenShare(sizes[arrival].width, room: room) else { return [] }
+    var going = sizes.indices.filter { $0 != arrival && canGo[$0] && isTooWideForAnEvenShare(sizes[$0].width, room: room) }
     while true {
         let staying = sizes.indices.filter { !going.contains($0) }
         let tall = staying.filter { sizes[$0].height > height && sizes[$0].height <= room.height }
@@ -473,7 +505,7 @@ func autolayoutWindowOpened(_ window: Window, isNew: Bool) {
 
 /// A new window, or one restored from the Dock, goes to the screen the Dock is on (whichever screen it opened or was
 /// minimised on, even beside a window of its own app), unless that screen already has four: that's where Leon is
-/// looking when he clicks the Dock. One that needs more than its share there gets it, and its neighbours get narrower.
+/// looking when he clicks the Dock. One that needs more than its share there fills it (isTooWideToShare).
 /// With the Dock's screen full, it goes to the visible screen with the fewest windows, unless the screen it opened on
 /// has no more than that. Only tiled windows: a dialog stays by the window it belongs to.
 @MainActor
@@ -486,25 +518,14 @@ private func moveOpeningWindowsToEmptiestScreen() {
         let windows = workspace.rootTilingContainer.allInhabitedLeafWindowsRecursive
         for window in windows {
             guard let isNew = openingWindows[window.windowId] else { continue }
-            func others(_ screen: Workspace) -> Int {
-                screen.rootTilingContainer.allInhabitedLeafWindowsRecursive.count { $0 != window }
-            }
-            let countHere = others(workspace)
-            let target: Workspace
-            if let dock, others(dock) < maxWindowsPerScreen {
-                if dock == workspace { continue }
-                target = dock
-            } else if let emptiest = screens.filter({ $0 != workspace && others($0) < maxWindowsPerScreen }).min(by: { others($0) < others($1) }),
-                      others(emptiest) < countHere
-            {
-                target = emptiest
-            } else {
+            let countHere = tiledWindows(on: workspace, besides: window)
+            guard let target = screenForOpeningWindow(window, on: workspace) else {
                 if let dock, dock != workspace {
                     logAnimated("window=\(window.windowId) \(isNew ? "opened" : "restored") on \(workspace.name) (\(countHere) others); the Dock's screen \(dock.name) is full; stays")
                 }
                 continue
             }
-            logAnimated("window=\(window.windowId) \(isNew ? "opened" : "restored") on \(workspace.name) (\(countHere) others); moving it to \(target.name) (\(others(target)))\(target == dock ? ", the Dock's screen" : "")")
+            logAnimated("window=\(window.windowId) \(isNew ? "opened" : "restored") on \(workspace.name) (\(countHere) others); moving it to \(target.name) (\(tiledWindows(on: target, besides: window)))\(target == dock ? ", the Dock's screen" : "")")
             let wasFocused = window == globalFocus.windowOrNil
             window.bind(to: target.rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
             tiledWindowsByWorkspace[target.name]?.remove(window.windowId) // a newcomer there, so the shape takes it in
@@ -512,6 +533,21 @@ private func moveOpeningWindowsToEmptiestScreen() {
             if wasFocused { _ = window.focusWindow() }
         }
     }
+}
+
+@MainActor
+private func tiledWindows(on screen: Workspace, besides window: Window) -> Int {
+    screen.rootTilingContainer.allInhabitedLeafWindowsRecursive.count { $0 != window }
+}
+
+/// The screen a window that opens (or is restored) on `workspace` goes to, by the rule above. Nil if it stays.
+@MainActor
+func screenForOpeningWindow(_ window: Window, on workspace: Workspace) -> Workspace? {
+    let screens = Workspace.all.filter { $0.isVisible && tiledWindowsByWorkspace[$0.name] != nil }
+    func others(_ screen: Workspace) -> Int { tiledWindows(on: screen, besides: window) }
+    if let dock = dockScreen(among: screens), others(dock) < maxWindowsPerScreen { return dock == workspace ? nil : dock }
+    let emptiest = screens.filter { $0 != workspace && others($0) < maxWindowsPerScreen }.min { others($0) < others($1) }
+    return emptiest.flatMap { others($0) < others(workspace) ? $0 : nil }
 }
 
 /// The visible screen the Dock is on (MonitorInfo.hasDock). With none (the Dock out of sight for a macOS full screen
@@ -599,7 +635,7 @@ private func needsMoreThanAnEvenShare(_ window: MacWindow, on workspace: Workspa
 
 /// (A few points over is let go, and a height that's more than the whole screen isn't counted, as in doColumnsFit.)
 func needsMoreThanAQuarter(_ least: CGSize, room: ColumnRoom) -> Bool {
-    least.width > room.width / 2 + 24 || least.height > (room.height - room.gap) / 2 + 24 && least.height <= room.height
+    isTooWideForAnEvenShare(least.width, room: room) || least.height > (room.height - room.gap) / 2 + 24 && least.height <= room.height
 }
 
 /// Whether `window` could share the screen with the others on it if there were slots enough: only the windows known to
