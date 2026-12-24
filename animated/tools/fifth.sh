@@ -3,7 +3,7 @@
 # as soon as one of the four goes. A stand-in Unity editor as the fifth shouldn't float: it fills the screen. Then an
 # editor that takes no notice the first twice it's asked to minimise, with a second editor opened: the second should
 # keep the screen throughout and the first go once it answers, without the two changing places. Other windows are
-# minimised meanwhile, then restored.
+# minimised meanwhile, then restored. Only with no other screen connected: a fifth window goes there instead.
 cd ${0:A:h}; A=/tmp/tapp-$$; mkdir -p $A
 source ./hubsafe.sh
 bundle() { # name, id

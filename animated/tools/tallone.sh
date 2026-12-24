@@ -17,7 +17,8 @@ trap finish EXIT
 for w in $others; do window-tiler macos-native-minimize --window-id $w; done; sleep 1.5
 bundle ttall1 local.ttall1; for n in 2 3 4; do bundle tlow$n local.tlow$n; done
 start() { a=($A/*$1.app); ($a/Contents/MacOS/${a:t:r} $A/c$1 $A/l$1 >/dev/null 2>&1 &) }
-for n in 1 2 3 4; do start $n; done; sleep 1.5
+for n in 1 2 3 4; do start $n; done
+for n in 1 2 3 4; do for i in {1..100}; do grep -q ^ready $A/l$n 2>/dev/null && break; sleep 0.1; done; done; sleep 0.5
 do_() { echo "$2" >> $A/c$1 }
 id() { grep '^open' $A/l$1 | awk '{print $2; exit}' }
 outline() { ./bin/wins floating | grep -q Window_Tiler && echo "red outline" || echo "no outline" }
@@ -34,6 +35,6 @@ do_ 1 $tall; sleep 5; show "5 s after the tall one opened: a column to itself"
 do_ 1 quit; sleep 1.5; rm $A/c1 $A/l1; start 1; sleep 1.5
 do_ 1 $tall; sleep 0.8; show "0.8 s after its app was opened again: a column to itself already"
 sleep 3; show "3 s later: the same"
-do_ 4 $low; sleep 2; show "a third low one ($(id 4)): the tall one gives way, no outline left"
+do_ 4 $low; sleep 2.5; show "a third low one ($(id 4)): the tall one gives way, no outline left"
 sleep 1; do_ 1 "unmin $(id 1)"; sleep 1.3; show "the tall one restored: it fills the screen, red outline"; sleep 2
 do_ 2 "unmin $(id 2)"; sleep 2; show "a low one restored: it has the screen, no outline"
