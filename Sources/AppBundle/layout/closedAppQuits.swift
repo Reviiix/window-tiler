@@ -6,6 +6,7 @@ import Common
 // - a browser whose web app is open (YouTube runs inside its Brave, and would close with it): it quits once that does;
 // - an app that asks something first ("save changes?"), or doesn't close its window;
 // - an app that has no window left and takes no notice of being asked to quit: it's forced to after a while;
+// - a pinned app whose icon couldn't be taken out of the Dock (dockUnpin.swift);
 // - an app that has quit, but whose icon macOS keeps while something it started is still running.
 
 /// How long an app that has been asked to quit gets before its icon flashes,

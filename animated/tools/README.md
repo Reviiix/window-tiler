@@ -10,7 +10,7 @@ quit if the tool launched it.
 ## Build
 
     cd animated/tools && mkdir -p bin
-    for t in testapp wins trackall drag click dockicon follow unmin badges closebutton; do swiftc -O $t.swift -o bin/$t; done
+    for t in testapp wins trackall drag click dockicon follow unmin badges closebutton dockpin; do swiftc -O $t.swift -o bin/$t; done
 
 `bin/` and `runs/` are not in git.
 
@@ -25,6 +25,7 @@ quit if the tool launched it.
 | `click x y [count] [cmd]` / `click key <keycode> [cmd]` | A click (a double-click with count 2, a command-click with cmd) or a key press (with ⌘). |
 | `dockicon <app name>` | Where that app's Dock icon is (one line per icon for an app open twice). |
 | `badges` | Window Tiler's Dock badges: where each is and how wide (a badge for two screens is wider). |
+| `dockpin <app name>` | Pins that app's Dock icon (Keep in Dock). |
 | `closebutton <window id> [tab <n>]` | Where that window's red button is, or the × of tab n in Brave or Chrome (tab 0: how many tabs). |
 | `unmin <window id>...` | Un-minimises those windows, whoever's they are: for tests that minimise windows they didn't open. |
 | `analyze.py <trace> <window id>` | Steps, gaps between steps and direction changes for one window in a `trackall` trace. |
@@ -55,7 +56,8 @@ quit if the tool launched it.
 | `tabmin.sh [monitor] [tabs]` | Minimises and restores a tab group beside a plain window: the group should come back to its slot on the same screen, its background tabs never get tiles, and nothing else move. |
 | `sameframe.sh [monitor]` | A second window opened exactly on top of the first, as a JetBrains IDE opens a second project: each should get a tile of its own, with no hand-overs between them. |
 | `closequit.sh [monitor]` | The red button: closing one of two windows leaves the app open, the last one (or one that only hides, as Slack's does) quits it, and one beside a minimised window doesn't. ⌘W does the same. |
-| `bravetab.sh [app]` | A throwaway Brave with a temporary profile: the × of its last window's only tab, or ⌘W there, should quit it. The × of one of two tabs, or in one of two windows, shouldn't, nor while one of its web apps (a stand-in) is open; that web app quitting then should quit it. |
+| `closeany.sh [shot.png]` | A last window closed another way than those (as from a menu), just after a key press, should quit its app, and a pin shouldn't keep it in the Dock; one that goes by itself shouldn't. An app that refuses to quit should have its Dock icon flash red and be forced to after 20 s, and one whose icon stays after it has quit should flash too. Keep off the keyboard and mouse. |
+| `bravetab.sh [app]` | A throwaway Brave with a temporary profile: the × of its last window's only tab, or ⌘W there, should quit it. The × of one of two tabs, or in one of two windows, shouldn't, nor while one of its web apps (a stand-in) is open (its Dock icon should flash red); that web app quitting then should quit it. |
 | `hubclose.sh [monitor] [plain\|behind\|back\|hub]` | A test app whose red button hides the whole app, as Unity Hub's does: it should stay hidden (and be asked to quit). `back` shows it again 50 ms later, `hub` runs it as a Unity Hub (needs a Unity editor open), which should be hidden again. |
 | `hubaftereditor.sh [shown]` | A stand-in Unity Hub, hidden, and a stand-in editor that quits by itself (not its red button): the Hub should be quit after it. With `shown`, the Hub has a window showing and should be left running. |
 | `dockscreen.sh [from]` | Opens test windows with focus on another screen: each should open on the Dock's screen, a second one of the same app too, one minimised on another screen when it's restored, and ones too wide for a share of it. |

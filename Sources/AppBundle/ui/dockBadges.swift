@@ -123,6 +123,7 @@ private func updateDockBadges(_ icons: [DockIcon]?) {
         removeAllBadges()
         return
     }
+    unpinClosedApps(Set(icons.filter { !$0.isRunning }.map(\.appUrl)))
     // The screens each running copy of an app has a window showing on, by position left to right (from 1).
     var numbers: [ObjectIdentifier: Int?] = [:]
     func screenNumber(_ workspace: Workspace) -> Int? {
@@ -348,14 +349,14 @@ private let flashHalf: CFTimeInterval = 0.3
 /// Flashes the Dock icon of the app at `appUrl` red: of its copy `pid`, or of all of them if there's no such copy (an
 /// icon kept for an app that has gone). Does nothing while the Dock is out of sight.
 @MainActor
-func flashDockIcon(of appUrl: URL?, pid: pid_t?) {
+func flashDockIcon(of appUrl: URL?, pid: pid_t?, isRunning: Bool = true) {
     guard let url = appUrl?.standardizedFileURL else { return }
     Task.startUnstructured { @MainActor in
         var flashes: [NSWindow] = []
         defer { for flash in flashes { flash.orderOut(nil) } }
         for _ in 0 ..< flashCount {
             // Looked for each time: the icons slide along as others come and go.
-            let icons = await dockIcons(of: url, pid: pid)
+            let icons = await dockIcons(of: url, pid: pid, isRunning: isRunning)
             guard !icons.isEmpty, let mainScreenHeight = NSScreen.screens.first?.frame.height else { return }
             while flashes.count > icons.count { flashes.removeLast().orderOut(nil) }
             while flashes.count < icons.count {
@@ -389,9 +390,9 @@ func hasLeftoverDockIcon(_ appUrl: URL) async -> Bool {
 }
 
 @MainActor
-private func dockIcons(of url: URL, pid: pid_t?) async -> [CGRect] {
+private func dockIcons(of url: URL, pid: pid_t?, isRunning: Bool = true) async -> [CGRect] {
     guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first, isDockShowing(dock) else { return [] }
-    let icons = await Task.detached(operation: { readDockIcons(dock.processIdentifier) }).value.filter { $0.appUrl == url && $0.isRunning }
+    let icons = await Task.detached(operation: { readDockIcons(dock.processIdentifier) }).value.filter { $0.appUrl == url && $0.isRunning == isRunning }
     let copies = runningCopies(of: url)
     if let pid, icons.count == copies.count, let index = copies.firstIndex(of: pid) { return [icons[index].frame] }
     return icons.map(\.frame)
