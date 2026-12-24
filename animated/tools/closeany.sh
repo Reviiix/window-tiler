@@ -31,7 +31,7 @@ print -r -- "-- last window closed another way: $(state tany1), its pinned icon 
 do_ tany3 refusequit; press; do_ tany3 "close $(id tany3)"; sleep 3
 print -r -- "-- one that refuses to quit: $(flashes tany3 6), $(state tany3) (should be flashed red, running)"
 [ -n "$shot" ] && { sleep 0.1; screencapture -x $shot }
-sleep 2; do_ tany4 "child 16"; sleep 0.5; do_ tany4 quit; sleep 1
+sleep 2; do_ tany4 "child 16"; sleep 0.5; do_ tany4 quit; sleep 3
 print -r -- "-- one that has quit with something it started still running: $(state tany4), icon $(./bin/dockicon tany4 >/dev/null && echo there || echo gone), $(flashes tany4 11)"
 for i in {1..20}; do [ $(state tany3) = quit ] && break; sleep 1; done
 print -r -- "-- the one that refused, 20 s after it was asked: $(state tany3) (should be quit)"
