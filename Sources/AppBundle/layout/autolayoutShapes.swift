@@ -140,7 +140,13 @@ private func arrangeToFit(_ workspace: Workspace) {
         leaveAlone(arrival, on: workspace)
         return
     }
-    let tooBig = arrival.map { windowsToGiveWay(to: $0, among: windows, room: room) } ?? []
+    let sizes = windows.map(\.leastSize)
+    var tooBig = arrival.map { windowsToGiveWay(to: $0, among: windows, room: room) } ?? []
+    // With no room for them all, somebody has to go. One that's only remembered to be too big (a tall window in a
+    // column of its own isn't at its limit, so it never gets to show it) goes rather than everything but the arrival.
+    if let arrival, tooBig.isEmpty, !canShareScreen(sizes: sizes, room: room) {
+        tooBig = windowsToGiveWay(to: arrival, among: windows, room: room, trustingRemembered: true)
+    }
     if giveWay(tooBig, on: workspace) {
         if isWaitingForWindowsToGiveWay(workspace) { return }
         let staying = windows.filter { window in !tooBig.contains { $0 == window } }
@@ -149,7 +155,6 @@ private func arrangeToFit(_ workspace: Workspace) {
         arrangeToFit(workspace) // two tall ones may still have to change places
         return
     }
-    let sizes = windows.map(\.leastSize)
     if windows.count == 2 {
         let fits = doColumnsFit([[0], [1]], sizes: sizes, room: room)
         if !fits, let arrival, !doColumnsFit([[0, 1]], sizes: sizes, room: room) {
@@ -188,9 +193,11 @@ private func arrangeToFit(_ workspace: Workspace) {
 /// Not those of its own app (an editor's own panel or a second document would send its main window away), and not if
 /// `arrival` is too wide itself: then it's left alone, as above.
 @MainActor
-private func windowsToGiveWay(to arrival: MacWindow, among windows: [Window], room: ColumnRoom) -> [MacWindow] {
+private func windowsToGiveWay(
+    to arrival: MacWindow, among windows: [Window], room: ColumnRoom, trustingRemembered: Bool = false,
+) -> [MacWindow] {
     guard let index = windows.firstIndex(of: arrival) else { return [] }
-    let sizes = windows.map { $0 == arrival ? $0.leastSize : sizeToGoBy(of: $0) }
+    let sizes = windows.map { $0 == arrival || trustingRemembered ? $0.leastSize : sizeToGoBy(of: $0) }
     let canGo = windows.map { ($0 as? MacWindow).map { $0.macApp !== arrival.macApp && !$0.isNativeFullscreenInTile } ?? false }
     return tooBigForAnEvenShare(sizes: sizes, arrival: index, canGo: canGo, room: room).compactMap { windows[$0] as? MacWindow }
 }
