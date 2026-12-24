@@ -1,7 +1,7 @@
 #!/bin/zsh
 # dropwide.sh: a window that won't go narrower than 60% of the Dock's screen opens there beside a plain window, and is
 # moved to another screen. It's then dragged by its title bar back onto the Dock's screen and dropped. It should stay
-# where it was dropped, not be sent back for needing more than its share.
+# where it was dropped, not be sent back for needing more than its share. (Both are of one app, so they share.)
 cd ${0:A:h}; A=/tmp/tapp-$$; mkdir -p $A; cp bin/testapp $A/tdropw; ($A/tdropw $A/c $A/l >/dev/null 2>&1 &); sleep 1
 dock=$(swift -e 'import AppKit; for s in NSScreen.screens where s.visibleFrame.minY > s.frame.minY || s.visibleFrame.minX > s.frame.minX || s.visibleFrame.maxX < s.frame.maxX { let top = NSScreen.screens[0].frame.maxY - s.frame.maxY; print(Int(s.frame.minX), Int(s.frame.maxX), Int(top), Int(top + s.frame.height), Int(s.frame.width * 0.6)) }' 2>/dev/null | head -1)
 read dockMinX dockMaxX dockMinY dockMaxY wide <<< "$dock"

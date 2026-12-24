@@ -1,5 +1,6 @@
 #!/bin/zsh
-# widepair.sh: test windows that can't go narrower than 875, on a laptop's 1480 points. Two of them should be stacked;
+# widepair.sh: windows of one app that can't go narrower than 875, on a laptop's 1480 points (those of different apps
+# don't share: see thirdwide.sh). Two of them should be stacked;
 # with a plain window as well they should share a column (for three, see thirdwide.sh); and one that's minimised and
 # restored should have its room at once. Other windows are minimised meanwhile, then restored.
 cd ${0:A:h}; A=/tmp/tapp-$$; mkdir -p $A; cp bin/testapp $A/twide

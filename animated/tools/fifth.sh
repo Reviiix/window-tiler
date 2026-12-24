@@ -3,9 +3,9 @@
 # as soon as one of the four goes. A stand-in Unity editor as the fifth shouldn't float: it fills the screen. Then an
 # editor that takes no notice the first twice it's asked to minimise, with a second editor opened: the second should
 # keep the screen throughout and the first go once it answers, without the two changing places. Other windows are
-# minimised meanwhile, then restored.
+# minimised meanwhile, then restored. Only with no other screen connected: a fifth window goes there instead.
 cd ${0:A:h}; A=/tmp/tapp-$$; mkdir -p $A
-pgrep -f "Unity Hub.app/Contents/MacOS/Unity Hub$" >/dev/null && ! pgrep -f "Unity.app/Contents/MacOS/Unity" >/dev/null && { echo "close Unity Hub first"; exit 1 }
+source ./hubsafe.sh
 bundle() { # name, id
     mkdir -p $A/$1.app/Contents/MacOS; cp bin/testapp $A/$1.app/Contents/MacOS/$1
     /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string $2" -c "Add :CFBundleExecutable string $1" \
