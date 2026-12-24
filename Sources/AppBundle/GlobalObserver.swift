@@ -108,6 +108,8 @@ enum GlobalObserver {
         }
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { event in
             let timestamp = event.timestamp, modifiers = event.modifierFlags, clickCount = event.clickCount // frame animation patch
+            // Frame animation patch: where the button was let go, not where the mouse has got to since.
+            let releasedAt = event.cgEvent.map { Point(x: $0.location.x, y: $0.location.y) } ?? mouseLocation
             guard let token: RunSessionGuard = .isServerEnabled else { return }
             // todo reduce number of refreshSession in the callback
             //  resetManipulatedWithMouseIfPossible might call its own refreshSession
@@ -117,7 +119,7 @@ enum GlobalObserver {
                 keepFloatingWindowsWhereTheyWereDropped() // frame animation patch
                 restoreMinimizedWindowAfterDockClick(at: mouseLocation, heldFor: timestamp - lastLeftMouseDownTimestamp, modifiers: modifiers) // frame animation patch
                 fillScreenAfterTitleBarDoubleClick(at: mouseLocation, clickCount: clickCount, modifiers: modifiers) // frame animation patch
-                quitAppIfCloseButtonClosedItsLastWindow(at: mouseLocation) // frame animation patch
+                quitAppIfCloseButtonClosedItsLastWindow(at: releasedAt) // frame animation patch
                 try await resetManipulatedWithMouseIfPossible()
                 let mouseLocation = mouseLocation
                 let clickedMonitor = mouseLocation.monitorApproximation

@@ -127,17 +127,14 @@ func quitAppIfCloseButtonClosedItsLastWindow(at point: Point) {
     guard let press = closeButtonUnderPress.withLock({ press in defer { press = nil }; return press }),
           isAutolayoutOn, TrayMenuModel.shared.isEnabled
     else { return }
-    // A click, not a press that slid off the button (which macOS takes as cancelled).
-    guard abs(press.at.x - point.x) + abs(press.at.y - point.y) < 6 else {
-        let moved = Int(abs(press.at.x - point.x) + abs(press.at.y - point.y))
-        if isAnimatedLogOn {
-            Task.startUnstructured { if await press.lookup.value?.isOnButton == true { logAnimated("red button: the press moved \(moved) pt before it was let go") } }
-        }
-        return
-    }
+    // A press that slid off the button is taken as cancelled by macOS. Then it only counts if the window does go.
+    let moved = Int(abs(press.at.x - point.x) + abs(press.at.y - point.y))
     Task.startUnstructured { @MainActor in
         guard let pressed = await press.lookup.value else { return }
-        if pressed.isOnButton {
+        if pressed.isOnButton, moved >= 6 {
+            logAnimated("red button: the press moved \(moved) pt before it was let go")
+            if try await hasGoneSoon(pressed.windowId) { try await quitAppOnceItsWindowHasGone(pressed, cause: "red button") }
+        } else if pressed.isOnButton {
             try await quitAppOnceItsWindowHasGone(pressed, cause: "red button")
         } else if try await hasGoneSoon(pressed.windowId) {
             try await quitAppOnceItsWindowHasGone(pressed, cause: "tab close button")
