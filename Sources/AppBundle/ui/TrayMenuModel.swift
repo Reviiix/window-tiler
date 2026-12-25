@@ -14,7 +14,11 @@ public final class TrayMenuModel: ObservableObject {
     @Published var experimentalUISettings: ExperimentalUISettings = ExperimentalUISettings()
     @Published var sponsorshipMessage: String = sponsorshipPrompts.randomElement().orDie()
     @Published var lastReloadConfigContainedWarnings: Bool = false
-    @Published var axPermissionStatus: AxPermissionStatus = .waitingWithPrompt
+    @Published var axPermissionStatus: AxPermissionStatus = .waitingWithPrompt {
+        didSet { axPermissionStatusPoll?.cancel() }
+    }
+    /// The wait before the permission is looked at again, cut short when the menu item asks for the prompt.
+    var axPermissionStatusPoll: Task<Void, Never>? = nil
 }
 
 enum AxPermissionStatus: Equatable {

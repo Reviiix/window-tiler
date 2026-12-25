@@ -4,25 +4,77 @@ import PrivateApi
 
 @MainActor
 func waitForAccessibilityPermission_nonCancellable() async {
-    let options = [axTrustedCheckOptionPrompt: true]
+    let promptOptions = axTrustedCheckOptions(prompt: true)
+    let pollOptions = axTrustedCheckOptions(prompt: false)
     while true {
-        let status = TrayMenuModel.shared.axPermissionStatus == .waitingWithPrompt
-            ? AXIsProcessTrustedWithOptions(options as CFDictionary)
-            : AXIsProcessTrusted()
-        if status {
+        let prompt = TrayMenuModel.shared.axPermissionStatus == .waitingWithPrompt
+        if AXIsProcessTrustedWithOptions(prompt ? promptOptions : pollOptions) {
             TrayMenuModel.shared.axPermissionStatus = .granted
             break
         }
-        if TrayMenuModel.shared.axPermissionStatus == .waitingWithPrompt {
-            resetAccessibility() // Because macOS doesn't reset it for us when the app signature changes...
+        if prompt {
+            await resetAccessibility() // Because macOS doesn't reset it for us when the app signature changes...
+            if #available(macOS 27.3, *) { // macOS 27.3 doesn't show the prompt itself any more
+                showAccessibilityPermissionPrompt()
+            }
         }
         TrayMenuModel.shared.axPermissionStatus = .waiting
-        try? await Task.sleep(for: .seconds(1))
+        let poll = Task.startUnstructured { _ = try? await Task.sleep(for: .seconds(1)) }
+        TrayMenuModel.shared.axPermissionStatusPoll = poll
+        await poll.value
     }
 }
 
-private func resetAccessibility() {
-    _ = try? Process.run(URL(filePath: "/usr/bin/tccutil"), arguments: ["reset", "Accessibility", windowTilerAppId])
+@available(macOS 27.3, *)
+@MainActor
+private func showAccessibilityPermissionPrompt() {
+    let alert = NSAlert()
+    alert.messageText = "\(windowTilerAppName) needs permission to move windows."
+    alert.informativeText = """
+        In System Settings > Privacy & Security, add \(windowTilerAppName) to 'System & App Protection Override' and allow it to control all apps, not only some of them.
+
+        macOS will warn that this lets it control your Mac. Moving other apps' windows needs all of it: there is no smaller permission.
+        """
+    alert.addButton(withTitle: "Open System Settings")
+    alert.addButton(withTitle: "Close")
+    NSApp.activate()
+    if alert.runModal() == .alertFirstButtonReturn,
+       let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+    {
+        NSWorkspace.shared.open(url)
+    }
+}
+
+/// Since macOS 27.3 an app can be allowed to control only some apps, and the plain check says yes to that too. So it's
+/// asked about all of them.
+private func axTrustedCheckOptions(prompt: Bool) -> CFDictionary {
+    var options: [String: Any] = [axTrustedCheckOptionPrompt: prompt]
+    if #available(macOS 27.3, *),
+       let key = applicationServicesConstant("kAXTrustedCheckOptionTargetBundleIdentifier"),
+       let value = applicationServicesConstant("kAXTrustedCheckTargetAllApplications")
+    {
+        options[key] = value
+    }
+    return options as CFDictionary
+}
+
+/// Looked up as it runs, so Window Tiler can still be built with the tools of an older macOS. Nil where there's none.
+func applicationServicesConstant(_ name: String) -> String? {
+    guard let bundle = CFBundleGetBundleWithIdentifier("com.apple.ApplicationServices" as CFString),
+          let address = unsafe CFBundleGetDataPointerForName(bundle, name as CFString)
+    else { return nil }
+    return unsafe address.load(as: CFString.self) as String
+}
+
+/// Waits for it to be done: a prompt that comes first could be answered, and the answer then be wiped.
+private func resetAccessibility() async {
+    await withCheckedContinuation { cont in
+        Thread {
+            let process = try? Process.run(URL(filePath: "/usr/bin/tccutil"), arguments: ["reset", "Accessibility", windowTilerAppId])
+            process?.waitUntilExit()
+            cont.resume()
+        }.start()
+    }
 }
 
 protocol ReadableAttr: Sendable {

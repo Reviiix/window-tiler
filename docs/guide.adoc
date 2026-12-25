@@ -21,7 +21,8 @@ cd window-tiler
 
 The script builds the app and its command line client, installs `Window Tiler.app` in `/Applications`, links
 `window-tiler` into `/opt/homebrew/bin` and starts the app. On first start, turn Window Tiler on in
-System Settings > Privacy & Security > Accessibility.
+System Settings > Privacy & Security > Accessibility. From macOS 27.3 it goes in System & App Protection Override there
+instead, allowed for all apps.
 
 [#configuring-window-tiler]
 == Configuring Window Tiler
