@@ -18,6 +18,7 @@ final class MacApp: AbstractApp {
     /// second later, so are windows of their own (see applyWindowStatuses).
     @MainActor private var windowsNotTabs: Set<OpaqueWindowId> = []
     private var windowsCount = 0
+    @MainActor private(set) var videoWindows: Set<UInt32> = [] // frame animation patch: see videoWindow.swift
     var lastFocusedNativeWindowOpaqueId: OpaqueWindowId? = nil
     private var thread: Thread?
     private var setFrameJobs: [OpaqueWindowId: RunLoopJob] = [:]
@@ -528,7 +529,7 @@ final class MacApp: AbstractApp {
         }
         guard let thread else { return .succ([:]) }
         let listTimeout = patience?.listTimeout
-        let job = { @Sendable [nsApp, pid, windows, axApp, bgTabsScheduledForPrune] (job: RunLoopJob) throws -> ResOrTimeout<([UInt32: WindowLifeStatus], [UInt32: AxNativeTabGroupFingerprint])> in
+        let job = { @Sendable [nsApp, pid, appId, windows, axApp, bgTabsScheduledForPrune] (job: RunLoopJob) throws -> ResOrTimeout<([UInt32: WindowLifeStatus], [UInt32: AxNativeTabGroupFingerprint], videoWindows: Set<UInt32>)> in
             let axWindows: [WindowIdAndAxUiElement]
             var didListAxWindows = false // frame animation patch: ghost window check below needs a real list
             // Frame animation patch: an app that has just let a question time out is given less time to list its
@@ -597,7 +598,16 @@ final class MacApp: AbstractApp {
                     statuses[id] = .invisible
                 }
             }
-            return .succ((statuses, aliveOrInvisible.mapValues(\.fingerprint)))
+            // Frame animation patch: asked here, before the layout, so a video window is given its size once.
+            if appId == .braveBrowser || appId == .chrome {
+                for window in aliveOrInvisible.values where window.isVideoWindow == nil {
+                    try job.checkCancellation()
+                    window.isVideoWindow = window.ax.isBareWebWindow()
+                    if window.isVideoWindow == true { logAnimated("window=\(window.windowId) is a video window: no gaps round it when it's alone") }
+                }
+            }
+            let videoWindows = Set(aliveOrInvisible.values.filter { $0.isVideoWindow == true }.map(\.windowId))
+            return .succ((statuses, aliveOrInvisible.mapValues(\.fingerprint), videoWindows))
         }
         let refreshed = if let patience {
             // Frame animation patch: not started in time means the app's thread is still stuck on earlier questions.
@@ -606,7 +616,8 @@ final class MacApp: AbstractApp {
             try await thread.runInLoop(.cancellable, job)
         }
         noteAnswer(refreshed, patience)
-        guard case .succ((var aliveOrInvisible, let fingerprints)) = refreshed else { return .timeout }
+        guard case .succ((var aliveOrInvisible, let fingerprints, let videoWindows)) = refreshed else { return .timeout }
+        self.videoWindows = videoWindows // frame animation patch
         bgTabsScheduledForPrune = []
         windowsCount = aliveOrInvisible.count
 
@@ -979,6 +990,8 @@ private final class AxWindow {
     let windowId: UInt32
     let ax: AXUIElement
     let fingerprint: AxNativeTabGroupFingerprint
+    /// Frame animation patch: only of a Brave or Chrome window. nil until it can be told (videoWindow.swift).
+    var isVideoWindow: Bool? = nil
     // periphery:ignore
     private let axSubscriptions: [AxSubscription] // keep subscriptions in memory
 

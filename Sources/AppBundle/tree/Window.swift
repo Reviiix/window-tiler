@@ -9,6 +9,8 @@ open class Window: TreeNode, Hashable {
     /// Frame animation patch: a tiled window that's in macOS full screen. It keeps its tile (see normalizeLayoutReason).
     var isNativeFullscreenInTile: Bool = false
     var noOuterGapsInFullscreen: Bool = false
+    /// Frame animation patch: a video in a bare browser window (videoWindow.swift).
+    @MainActor var isVideoWindow: Bool { false }
     var layoutReason: LayoutReason = .standard
     var lifeStatus: WindowLifeStatus = .alive
 

@@ -17,6 +17,8 @@ jumping them there.
   icon flashes red. Finder stays, and Unity Hub does while an editor is open.
 - **Animated.** Windows slide and resize smoothly between tiles, grow in when they open, and leave a shrinking shape
   behind when they close. Slow apps (browsers, Electron apps) are followed frame by frame, not snapped.
+- **Videos to the edge.** A video popped out into a window of its own by the Windowed extension (Brave, Chrome) has no
+  gaps round it while it's the only window on its screen.
 - **Tabs understood.** A tab group (Finder, Terminal, Fork) keeps its tile when a tab is opened, switched or closed.
 - **Drag to rearrange.** Drag a window onto another to swap them, or onto another screen to move it there.
 - **Gets out of the way.** Disable it from the menu bar (or `window-tiler enable off`) and windows are left to macOS.
