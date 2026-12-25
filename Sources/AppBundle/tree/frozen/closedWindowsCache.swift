@@ -59,6 +59,7 @@ struct FrozenWorkspace: Sendable {
     if !isInClosedWindowsCache(newlyDetectedWindow.windowId) {
         return false
     }
+    logAnimated("window=\(newlyDetectedWindow.windowId) had gone and is back: putting back the layout saved when a window went")
     let monitors = globalUnsortedMonitorInfos
     let topLeftCornerToMonitorInfo = monitors.grouped { $0.rect.topLeftCorner }
 
@@ -68,16 +69,16 @@ struct FrozenWorkspace: Sendable {
             _ = topLeftCornerToMonitorInfo[monitor.topLeftCorner]?
                 .singleOrNil()?
                 .bindWorkspace(workspace)
-            for frozenWindow in frozenWorkspace.floatingWindows {
-                MacWindow.get(byId: frozenWindow.id)?.bindAsFloatingWindow(to: workspace)
-            }
-            for frozenWindow in frozenWorkspace.macosUnconventionalWindows { // Will get fixed by normalizations
-                MacWindow.get(byId: frozenWindow.id)?.bindAsFloatingWindow(to: workspace)
+            // Frame animation patch: looked up before the tree they're in is taken apart.
+            let windows = closedWindowsCache.windowIds.associate(with: { Window.get(byId: $0) }).compactMapValues { $0 }
+            for frozenWindow in frozenWorkspace.floatingWindows + frozenWorkspace.macosUnconventionalWindows { // Will get fixed by normalizations
+                guard let window = windows[frozenWindow.id], !window.isAwayFromLayout else { continue }
+                window.bindAsFloatingWindow(to: workspace)
             }
             let prevRoot = workspace.rootTilingContainer // Save prevRoot into a variable to avoid it being garbage collected earlier than needed
             let potentialOrphans = prevRoot.allLeafWindowsRecursive
             prevRoot.unbindFromParent()
-            restoreTreeRecursive(frozenContainer: frozenWorkspace.rootTilingNode, parent: workspace, index: INDEX_BIND_LAST)
+            restoreTreeRecursive(frozenContainer: frozenWorkspace.rootTilingNode, parent: workspace, index: INDEX_BIND_LAST, windows)
             for window in (potentialOrphans - workspace.rootTilingContainer.allLeafWindowsRecursive) {
                 _ = try await window.relayoutWindow(on: workspace, .cancellable, forceTile: true)
             }
@@ -97,7 +98,12 @@ struct FrozenWorkspace: Sendable {
 
 @discardableResult
 @MainActor
-private func restoreTreeRecursive(frozenContainer: FrozenContainer, parent: NonLeafTreeNodeObject, index: Int) -> Bool {
+private func restoreTreeRecursive(
+    frozenContainer: FrozenContainer,
+    parent: NonLeafTreeNodeObject,
+    index: Int,
+    _ windows: [OpaqueWindowId: Window],
+) -> Bool {
     let container = TilingContainer(
         parent: parent,
         adaptiveWeight: frozenContainer.weight,
@@ -105,9 +111,10 @@ private func restoreTreeRecursive(frozenContainer: FrozenContainer, parent: NonL
         frozenContainer.layout,
         index: index,
     )
+    var restored: [Int: TreeNode] = [:] // frame animation patch: by saved index, as some may be left out
     defer {
         for index in frozenContainer.childIndicesInMruOrder.reversed() {
-            container.children.getOrNil(atIndex: index)?.markAsMostRecentChild()
+            restored[index]?.markAsMostRecentChild()
         }
     }
 
@@ -115,14 +122,25 @@ private func restoreTreeRecursive(frozenContainer: FrozenContainer, parent: NonL
         switch child {
             case .window(let w):
                 // Stop the loop if can't find the window, because otherwise all the subsequent windows will have incorrect index
-                guard let window = MacWindow.get(byId: w.id) else { return false }
-                window.bind(to: container, adaptiveWeight: w.weight, index: index)
+                guard let window = windows[w.id] else { return false }
+                if window.isAwayFromLayout { continue }
+                window.bind(to: container, adaptiveWeight: w.weight, index: INDEX_BIND_LAST)
+                restored[index] = window
             case .container(let c):
                 // There is no reason to continue
-                if !restoreTreeRecursive(frozenContainer: c, parent: container, index: index) { return false }
+                let isWhole = restoreTreeRecursive(frozenContainer: c, parent: container, index: INDEX_BIND_LAST, windows)
+                restored[index] = container.children.last
+                if !isWhole { return false }
         }
     }
     return true
+}
+
+extension Window {
+    /// Frame animation patch: minimised, in macOS full screen or of a hidden app since the layout was saved. It's left
+    /// where it is. Given its old tile back it kept it for good, with half the screen empty: it's already marked as
+    /// away, so nothing takes it out again.
+    fileprivate var isAwayFromLayout: Bool { layoutReason != .standard }
 }
 
 // Consider the following case:
