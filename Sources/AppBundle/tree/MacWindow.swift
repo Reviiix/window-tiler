@@ -118,6 +118,7 @@ final class MacWindow: Window {
         macApp.forgetClosedWindow(windowId) // frame animation patch
         MacApp.closedTabsHeld[windowId] = nil // frame animation patch
         autolayoutWindowClosed(windowId) // frame animation patch
+        logAnimated("window=\(windowId) of \(macApp.nsApp.localizedName ?? "?") is gone")
         if !skipClosedWindowsCache { cacheClosedWindowIfNeeded() }
         let parent = unbindFromParent().parent
         quitAppIfItsLastWindowWent(self, from: parent) // frame animation patch

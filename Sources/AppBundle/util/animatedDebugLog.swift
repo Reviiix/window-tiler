@@ -1,3 +1,4 @@
+import Common
 import Foundation
 
 // ---------- Frame animation patch: a log of what can't be seen from outside ----------
@@ -8,7 +9,7 @@ import Foundation
 
 private let animatedLogFile: FileHandle? = {
     let path = NSHomeDirectory() + "/.window-tiler.log"
-    guard FileManager.default.fileExists(atPath: path), let file = FileHandle(forWritingAtPath: path),
+    guard !isUnitTest, FileManager.default.fileExists(atPath: path), let file = FileHandle(forWritingAtPath: path),
           (try? file.seekToEnd()) != nil
     else { return nil }
     return file
