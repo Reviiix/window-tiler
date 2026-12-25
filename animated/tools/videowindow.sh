@@ -1,14 +1,16 @@
 #!/bin/zsh
 # videowindow.sh [app="Brave Business"]: a video in a window of its own. Uses a throwaway copy of that Brave with a
 # temporary profile (yours isn't touched) and a small extension that moves a tab to a bare window as Windowed does.
-# Alone on the Dock's screen that window should fill it with no gaps; beside a plain window, it should have them. A
+# Alone on the Dock's screen that window should fill it with no gaps; beside a plain window, it should have them.
+# (Give or take a point of height: macOS often stops a window one short of the Dock, whoever asks for more.) A
 # window opened by a page (with an address bar) should keep its gaps when it's alone. Minimises the windows that are
 # open on that screen, and puts them back.
 cd ${0:A:h}; app=${1:-Brave Business}; A=$(mktemp -d /private/tmp/videowindow-XXXX); mkdir $A/ext $A/www
 print -r -- '{"manifest_version":3,"name":"t","version":"1","permissions":["tabs"],"background":{"service_worker":"b.js"}}' > $A/ext/manifest.json
 print -r -- 'chrome.tabs.onUpdated.addListener(async (id, change, tab) => {
-  if (change.url?.endsWith("#popup") && (await chrome.windows.get(tab.windowId)).type === "normal")
-    chrome.windows.create({ tabId: id, type: "popup", focused: true, width: 900, height: 600 }) })' > $A/ext/b.js
+  const from = await chrome.windows.get(tab.windowId)
+  if (change.url?.endsWith("#popup") && from.type === "normal")
+    chrome.windows.create({ tabId: id, type: "popup", focused: true, left: from.left + 60, top: from.top + 80, width: 900, height: 600 }) })' > $A/ext/b.js
 print -r -- '<!doctype html><title>video test</title><body style="background:#c33"><script>
 if (location.search == "?popup") setTimeout(() => location.hash = "popup", 1500)
 if (location.search == "?open") setTimeout(() => open("/v.html", "x", "width=600,height=500"), 1500)</script>' > $A/www/v.html
@@ -23,11 +25,11 @@ open=($(./bin/wins | awk '$3==1 && $7>100 && $1!="screen" && $4+$6/2>=0 && $4+$6
 for w in $open; do window-tiler macos-native-minimize --window-id $w; done; sleep 1
 
 brave "http://127.0.0.1:8931/v.html?popup"; await 1; sleep 4.5; w=$(windows)
-print -r -- "-- video alone: $(frame $w) (should be $visible)"
+print -r -- "-- video alone: $(frame $w) (should be $visible, or 1 less high)"
 ./bin/testapp $A/c $A/l & t=$!; sleep 1; echo "open 600 400" >> $A/c; sleep 2.5
 print -r -- "-- beside another window: $(frame $w) (should have gaps)"
 echo quit >> $A/c; sleep 2.5
-print -r -- "-- alone again: $(frame $w) (should be $visible)"
+print -r -- "-- alone again: $(frame $w) (should be $visible, or 1 less high)"
 window-tiler close --window-id $w; sleep 2; [ -n "$(pid)" ] && kill $(pid) && sleep 1
 brave "http://127.0.0.1:8931/v.html?open"; await 2; sleep 2; list=($(windows)); new=${list[(r)$(print -l $list | sort -n | tail -1)]}
 for x in $list; do [ $x = $new ] || window-tiler macos-native-minimize --window-id $x; done; sleep 2
