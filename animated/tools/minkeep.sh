@@ -3,11 +3,10 @@
 # should be left out of the tiles, with the other two sharing the screen between them. Other windows are minimised
 # meanwhile, then restored.
 cd ${0:A:h}; A=/tmp/tapp-$$; mkdir -p $A; cp bin/testapp $A/tkeep
-others=($(window-tiler list-windows --all --format '%{window-id} %{window-layout}' | awk '$2!="floating"{print $1}'))
-showing=($(./bin/wins | awk '$3==1{print $1}')); others=(${others:*showing})
-finish() { echo quit >> $A/c; sleep 0.5; pkill -f "$A/tkeep"; (( $#others )) && ./bin/unmin $others; rm -rf $A }
+others=($(window-tiler list-windows --all --format '%{window-id}:%{monitor-id} %{window-layout}' | awk '$2 ~ /tiles/{print $1}'))
+finish() { echo quit >> $A/c; sleep 0.5; pkill -f "$A/tkeep"; ./putback.sh $others; rm -rf $A }
 trap finish EXIT
-for w in $others; do window-tiler macos-native-minimize --window-id $w; done; sleep 1.5
+for w in $others; do window-tiler macos-native-minimize --window-id ${w%:*}; done; sleep 1.5
 ($A/tkeep $A/c $A/l >/dev/null 2>&1 &); sleep 1
 for i in 1 2 3; do echo open >> $A/c; sleep 1.2; done; sleep 1
 ids=($(grep '^open' $A/l | awk '{print $2}'))
