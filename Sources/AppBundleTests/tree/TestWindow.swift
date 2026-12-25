@@ -5,6 +5,7 @@ import Common
 final class TestWindow: Window, CustomStringConvertible {
     private var _rect: Rect?
     var isMacosFullscreenForTest = false
+    var isVideoWindowForTest = false
 
     @MainActor
     private init(_ id: OpaqueWindowId, _ parent: NonLeafTreeNodeObject, _ adaptiveWeight: CGFloat, _ rect: Rect?) {
@@ -19,6 +20,8 @@ final class TestWindow: Window, CustomStringConvertible {
         TestApp.shared._windows.append(wi)
         return wi
     }
+
+    @MainActor override var isVideoWindow: Bool { isVideoWindowForTest }
 
     nonisolated var description: String { "TestWindow(\(windowId))" }
 

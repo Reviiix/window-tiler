@@ -213,6 +213,18 @@ enum Ax {
         key: kAXModalAttribute,
         getter: { $0 as? Bool },
     )
+    static let titleElementAttr = ReadableAttrImpl<AXUIElement>( // frame animation patch: used by isBareWebWindow, as are the next two
+        key: kAXTitleUIElementAttribute,
+        getter: { ($0 as! AXUIElement) },
+    )
+    static let documentAttr = ReadableAttrImpl<String>(
+        key: kAXDocumentAttribute,
+        getter: { $0 as? String },
+    )
+    static let childrenAttr = ReadableAttrImpl<[AXUIElement]>(
+        key: kAXChildrenAttribute,
+        getter: { $0 as? [AXUIElement] },
+    )
     static let enabledAttr = ReadableAttrImpl<Bool>(
         key: kAXEnabledAttribute,
         getter: { $0 as? Bool },
