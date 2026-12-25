@@ -24,7 +24,9 @@ final class Monitor: TreeNode, NonLeafTreeNodeObject {
 }
 
 @MainActor private func rearrangeMonitors() {
-    var newMonitorPoints = globalUnsortedMonitorInfos.grouped(by: { $0.rect.topLeftCorner }).mapValues { $0.singleOrNil().orDie() }
+    let infos = globalUnsortedMonitorInfos
+    if infos.isEmpty { return } // frame animation patch: between two arrangements. The windows keep their screens till the next
+    var newMonitorPoints = infos.grouped(by: { $0.rect.topLeftCorner }).mapValues { $0.singleOrNil().orDie() }
 
     var oldPointToMonitor = pointToMonitor
     pointToMonitor = [:]
@@ -97,9 +99,12 @@ extension MonitorInfo {
             return existing
         }
         rearrangeMonitors() // If monitor configuration changed
-        // Normally, recursion should happen only once more because we must take the value from the cache
-        // (Unless, monitor configuration data race happens)
-        return self.toMonitorOrRearrangeMonitors()
+        // Frame animation patch: a screen that still isn't there has been moved or unplugged since this was read (a layout
+        // reads the screens, then waits for apps). It's taken for the nearest one, until the refresh that the change
+        // starts. It was looked for again and again here, until Window Tiler crashed (a TV being put in its place).
+        let corner = rect.topLeftCorner
+        if let existing = pointToMonitor[corner] ?? pointToMonitor.minBy({ ($0.key - corner).vectorLength })?.value { return existing }
+        return Monitor(self).also { pointToMonitor[corner] = $0 } // no screens at all, as Window Tiler starts
     }
 
     @MainActor func setVisibleWorkspace(_ workspace: Workspace) -> Bool { // todo revisit this API (new name: setVisibleWorkspace)
