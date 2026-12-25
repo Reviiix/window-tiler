@@ -15,6 +15,7 @@
 //   bubble <cgId> [count=5] [ms=500]     a link-preview bubble like a browser's (a 242x22 borderless window that says it's
 //                                        a help tag) shown at the bottom left of that window count times, ms each
 //   limit <cgId> [minw= minh=]           the smallest size it can go to from now on (100 if left out)
+//   out|in <cgId>                        take a window off the screen without closing it, and put it back
 //   hide | unhide | quit
 //   busy [ms=1000]                       holds the main thread that long, as a busy Unity editor does: accessibility
 //                                        gets no answer from it meanwhile
@@ -155,6 +156,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
                             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(i * ms * 2 + ms)) { bubble.orderOut(nil) }
                         }
                     }
+                case "out": find(p)?.orderOut(nil); log("did out")
+                case "in": find(p)?.orderFront(nil); log("did in")
                 case "hide": NSApp.hide(nil); log("did hide")
                 case "unhide": NSApp.unhide(nil); NSApp.activate(ignoringOtherApps: true); log("did unhide")
                 case "busy": usleep(UInt32((p.dropFirst().first.flatMap { Int($0) } ?? 1000) * 1000)); log("was busy")
