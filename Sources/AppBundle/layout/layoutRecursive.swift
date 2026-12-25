@@ -6,11 +6,13 @@ extension Workspace {
     func layoutWorkspace() async throws { // todo revisit API
         if isEffectivelyEmpty { return }
         if isWaitingForWindowsToGiveWay(self) { return } // frame animation patch
-        let rect = workspaceMonitorInfo.visibleRectPaddedByOuterGaps
+        let rect = tilingRect // frame animation patch: a video alone on its screen has no outer gaps (videoWindow.swift)
         // If monitors are aligned vertically and the monitor below has smaller width, then macOS may not allow the
         // window on the upper monitor to take full width. rect.height - 1 resolves this problem
         // But I also faced this problem in monitors horizontal configuration. ¯\_(ツ)_/¯
-        try await layoutRecursive(rect.topLeftCorner, width: rect.width, height: rect.height - 1, virtual: rect, LayoutContext(self))
+        // Frame animation patch: not for a video, where that point was a strip of wallpaper along the bottom.
+        let spare: CGFloat = isVideoAlone ? 0 : 1
+        try await layoutRecursive(rect.topLeftCorner, width: rect.width, height: rect.height - spare, virtual: rect, LayoutContext(self))
     }
 }
 
@@ -54,7 +56,7 @@ extension TreeNode {
                     lastAppliedLayoutVirtualRect = virtual
                     // Frame animation patch: a window that keeps its proportions is asked for what it will take.
                     // One that can't be as small as its tile is asked for the size it will be, moved to stay on screen.
-                    let screen = context.workspace.workspaceMonitorInfo.visibleRectPaddedByOuterGaps
+                    let screen = context.workspace.tilingRect
                     let physicalRect = window.lockedProportions.map { physicalRect.fitted(to: $0) }
                         ?? (isAutolayoutOn ? physicalRect.grown(to: window.leastSize, on: screen) : physicalRect)
                     let point = physicalRect.topLeftCorner

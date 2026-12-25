@@ -81,6 +81,8 @@ final class MacWindow: Window {
     //     return "Window(\(description))"
     // }
 
+    @MainActor override var isVideoWindow: Bool { macApp.nativeWindowId(of: windowId).map(macApp.videoWindows.contains) == true }
+
     func isWindowHeuristic(_ windowLevel: MacOsWindowLevel?, _ cm: CancellationMode) async throws -> ResOrTimeout<Bool> { // todo cache
         try await macApp.isWindowHeuristic(windowId, windowLevel, cm)
     }
