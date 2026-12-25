@@ -51,9 +51,10 @@ public func menuBar(viewModel: TrayMenuModel) -> some Scene { // todo should it 
             openConfigButton()
             reloadConfigButton(warningsAsErrors: false)
         } else {
-            Button("Window Tiler requires accessibility permission to move windows") {
+            Button("\(windowTilerAppName) needs macOS permission to move windows") {
                 viewModel.axPermissionStatus = .waitingWithPrompt
             }
+            Divider()
         }
         Button("Quit \(windowTilerAppName)") {
             Task.startUnstructured {

@@ -66,4 +66,4 @@ ditto "$BUILT" "$INSTALLED"
 [ -d /opt/homebrew/bin ] && ln -sf "$INSTALLED/Contents/MacOS/window-tiler" /opt/homebrew/bin/window-tiler
 open "$INSTALLED"
 echo "Installed Window Tiler $VERSION ($(git rev-parse --short HEAD))."
-echo "If windows stop tiling: System Settings > Privacy & Security > Accessibility, turn Window Tiler off and on again."
+echo "If windows stop tiling: System Settings > Privacy & Security > Accessibility (System & App Protection Override from macOS 27.3), turn Window Tiler off and on again."
